@@ -196,22 +196,30 @@ export default function ParallaxPreviewScreen() {
   const nextIndex = count > 1 ? (baseIndex + 1) % count : baseIndex;
   const baseUri = uris[baseIndex] ?? uris[0];
   const nextUri = uris[nextIndex] ?? baseUri;
-  const showIncoming = count > 1 && fraction > 0.001;
+  // Sequential fade, matching the wallpaper service: the old photo fades out
+  // over the first half, the new one fades in over the second. The two are
+  // never visible at the same time, so there is no double exposure.
+  const baseOpacity = blend < 0.5 ? 1 - blend * 2 : 0;
+  const nextOpacity = blend < 0.5 ? 0 : (blend - 0.5) * 2;
+  const showBase = count > 0 && baseOpacity > 0.001;
+  const showIncoming = count > 1 && nextOpacity > 0.001;
 
   return (
     <View style={styles.root}>
       {count > 0 ? (
         <View style={styles.stage} pointerEvents="none">
-          <Image
-            source={{ uri: baseUri }}
-            style={[styles.photo, { width, height }]}
-            resizeMode="cover"
-            fadeDuration={0}
-          />
+          {showBase ? (
+            <Image
+              source={{ uri: baseUri }}
+              style={[styles.photo, { width, height, opacity: baseOpacity }]}
+              resizeMode="cover"
+              fadeDuration={0}
+            />
+          ) : null}
           {showIncoming ? (
             <Image
               source={{ uri: nextUri }}
-              style={[styles.photo, { width, height, opacity: blend }]}
+              style={[styles.photo, { width, height, opacity: nextOpacity }]}
               resizeMode="cover"
               fadeDuration={0}
             />
