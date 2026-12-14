@@ -111,14 +111,12 @@
  *     is measured, then grows to its real height over 200ms while it fades in
  *     and rises 6px; the chevron turns 180° on the same clock. Opening another
  *     row closes the open one first — the panels are an accordion.
- *   • Panels that need real input keep the bottom sheet (云同步 / 自动化 /
+ *   • Panels that need real input keep the bottom sheet (云同步 /
  *     备份与恢复 / 许可证 / 清理缓存, plus 关于); 检查更新 only opens a sheet
  *     when a newer release is found. They keep the reference chrome and their
- *     actual controls, writing through `store.setSettings` (and
- *     `patchExtraSettings` for the one field that type does not declare yet):
+ *     actual controls, writing through `store.setSettings`:
  *
  *   云同步      URL + user + password fields, 自动同步 switch, 立即上传 / 立即下载
- *   自动化      后台常驻 switch, 唤醒精度 pill, 精确闹钟权限 + 去授权
  *   备份与恢复  导出为 ZIP / 从备份恢复 buttons, a status line, and a 确认恢复
  *               step between picking a .zip (or old .json) backup and
  *               replacing the library
@@ -138,12 +136,11 @@
  * hairline of its own — the rows inside it separate by their height, exactly
  * like the group rows above them — so the card stays a single unbroken surface.
  *
- * Two rows navigate instead of expanding or opening a sheet:
+ * One row navigates instead of expanding or opening a sheet:
  *   • 权限配置 — pushes Permissions, exactly like src/views/settings.js
  *     (#/permissions), so the RN build does not need a placeholder copy of that
- *     page.
- *   • 自动化自检 — the bottom row of the 自动化 group, pushes Diagnostics, the
- *     in-app self-check page for the background automation.
+ *     page. The Permissions page owns the automation controls (后台常驻 / 唤醒
+ *     精度 / 精确闹钟授权), so this screen carries no 自动化 or 自动化自检 row.
  *
  * The live-wallpaper row is gone: the parallax picker
  * (src/screens/ParallaxScreen.tsx) is no longer part of the settings list at
@@ -171,15 +168,9 @@
  *     `licenseTier` stays as a legacy mirror only.
  *   • The live-wallpaper row (and its `canApplyLiveWallpaper()` Pro gate) has
  *     been removed from this screen: the picker now lives in the rule flow only.
- *   • `settings.keepAlive` (后台常驻) is not in the shared `Settings` type yet.
- *     It is written through `useStore.setState` with a local `ExtendedSettings`
- *     shape — same slice, same persistence — and an older payload reads 关闭
+ *   • The 自动化 and 自动化自检 rows are gone too: the Permissions page already
+ *     surfaces the same background-automation switches and diagnostics entry
  *     (NOTES).
- *   • the 后台常驻 switch starts / stops a foreground service only when
- *     `NativeModules.WallpaperModule` exposes one; the shipped Android module
- *     only schedules alarms, so today the persisted flag is the mechanism
- *     (NOTES). 唤醒精度 re-reads `hasExactAlarmPermission()` on open and again
- *     whenever the app returns to the foreground.
  *
  * There is no 通知设置 row: this build has no "switch result" notifier, and the
  * only notification the app posts is the foreground service's own silent status
@@ -205,7 +196,7 @@
  *     the rules tab frame for frame
  *   • SettingsList is a memo component with stable props. It subscribes to one
  *     derived string per displayed value (sync / language /
- *     automation / license / about) instead of to the whole `settings`
+ *     license / about) instead of to the whole `settings`
  *     object, so a write to a setting no row shows (accent, rotationMinutes, a
  *     keystroke in a URL field) never enters this subtree; of the other library
  *     slices it reads only the three counts the 清理缓存 and 关于 rows display,
@@ -270,7 +261,6 @@ import React, {
 } from 'react';
 import {
   Animated,
-  AppState,
   Dimensions,
   Easing,
   FlatList,
@@ -278,7 +268,6 @@ import {
   KeyboardAvoidingView,
   Linking,
   Modal,
-  NativeModules,
   Platform,
   Pressable,
   ScrollView,
@@ -315,7 +304,6 @@ import {
   type Settings,
   type Wallpaper,
 } from '../store/state';
-import { hasExactAlarmPermission } from '../native/rules';
 import {
   BackupError,
   exportBackup,
@@ -386,16 +374,6 @@ const WHITE = '#FFFFFF';
 const INK = '#0A0A0A';
 /** 许可证 codes are compared symbol by symbol: use the platform monospace face. */
 const MONO_FONT = Platform.select({ ios: 'Menlo', default: 'monospace' });
-
-/**
- * `.perm-badge`-style pills on the 自动化 sheet: the 精确 state wears the green
- * "on" wash, 非精确 the neutral one, and the 去授权 button reuses the neutral
- * plate with the live accent as its ink.
- */
-const PILL_ON_INK = '#6EE7A8';
-const PILL_ON_BG = 'rgba(110, 231, 168, 0.14)';
-const PILL_OFF_INK = colors.text2;
-const PILL_OFF_BG = 'rgba(255, 255, 255, 0.08)';
 
 /** .sheet — #17171B; the panel rises from its own height. */
 const SHEET_BG = '#17171B';
@@ -516,116 +494,16 @@ function formatActivationDate(timestamp: number): string {
 /* ---------------------------------------------------------- settings extras */
 
 /**
- * The one setting this screen owns that the shared `Settings` type does not
- * declare yet (see NOTES). It lives inside the same `settings` object, so
- * `persist` stores it next to the rest and an older payload just reads the
- * default.
+ * The two WebDAV credential fields this screen owns that the shared `Settings`
+ * type does not declare yet (see NOTES). They live inside the same `settings`
+ * object, so `persist` stores them next to `syncUrl` and an older payload just
+ * reads the default.
  */
 type ExtendedSettings = Settings & {
-  keepAlive?: boolean;
   /** WebDAV credentials; persisted in the settings slice beside `syncUrl`. */
   syncUser?: string;
   syncPassword?: string;
 };
-
-/** 后台常驻 — absent means off, exactly like a fresh install. */
-function readKeepAlive(settings: Settings): boolean {
-  return (settings as ExtendedSettings).keepAlive === true;
-}
-
-/**
- * Write the extra fields through the store itself: `setSettings` only accepts
- * `Partial<Settings>`, so widening the shared type is the one change this file
- * may not make (NOTES). The patch lands in the same slice and is persisted.
- */
-function patchExtraSettings(patch: Partial<ExtendedSettings>) {
-  useStore.setState(state => {
-    const next: ExtendedSettings = { ...state.settings, ...patch };
-    return { settings: next };
-  });
-}
-
-/**
- * `WallpaperModule` as seen by this screen. The shipped Android module only
- * schedules alarms, so none of these members exist today; the 后台常驻 switch
- * then falls back to persisting `settings.keepAlive` (NOTES).
- */
-type KeepAliveModule = {
-  setKeepAlive?: (enabled: boolean) => Promise<unknown>;
-  startKeepAlive?: () => Promise<unknown>;
-  stopKeepAlive?: () => Promise<unknown>;
-};
-
-/** Resolved per call: the native proxy is not guaranteed at module scope. */
-function keepAliveModule(): KeepAliveModule | undefined {
-  return NativeModules.WallpaperModule as KeepAliveModule | undefined;
-}
-
-/** Whether the module really exposes a foreground-service control. */
-function hasKeepAliveBridge(): boolean {
-  const module = keepAliveModule();
-  if (!module) return false;
-  return (
-    typeof module.setKeepAlive === 'function' ||
-    typeof module.startKeepAlive === 'function' ||
-    typeof module.stopKeepAlive === 'function'
-  );
-}
-
-/**
- * What the 后台常驻 switch achieved:
- *   native  — the bridge started / stopped the foreground service
- *   setting — no bridge: the persisted flag is the whole mechanism
- *   error   — the bridge threw; the flag is still written
- */
-type KeepAliveSync = 'native' | 'setting' | 'error';
-
-async function syncForegroundService(enabled: boolean): Promise<KeepAliveSync> {
-  if (Platform.OS !== 'android') return 'setting';
-  const module = keepAliveModule();
-  if (!module) return 'setting';
-
-  try {
-    if (typeof module.setKeepAlive === 'function') {
-      await module.setKeepAlive(enabled);
-      return 'native';
-    }
-    if (enabled && typeof module.startKeepAlive === 'function') {
-      await module.startKeepAlive();
-      return 'native';
-    }
-    if (!enabled && typeof module.stopKeepAlive === 'function') {
-      await module.stopKeepAlive();
-      return 'native';
-    }
-  } catch {
-    return 'error';
-  }
-  return 'setting';
-}
-
-/**
- * Android 12+ special access for exact alarms. `sendIntent` only passes an
- * action, so the page it lands on is the system's exact-alarm list; when the
- * device has no such activity (or this is iOS) the app's own settings page is
- * the fallback — exactly what PermissionsScreen does for its rows.
- */
-const EXACT_ALARM_INTENT = 'android.settings.REQUEST_SCHEDULE_EXACT_ALARM';
-async function openExactAlarmSettings(): Promise<void> {
-  if (Platform.OS === 'android') {
-    try {
-      await Linking.sendIntent(EXACT_ALARM_INTENT);
-      return;
-    } catch {
-      // no exact-alarm settings activity: fall through to the app page
-    }
-  }
-  try {
-    await Linking.openSettings();
-  } catch {
-    // no system settings activity on this device — the tap is a no-op
-  }
-}
 
 /* ------------------------------------------------------------- cache helpers */
 
@@ -711,9 +589,10 @@ const INLINE_GLYPHS = {
 type InlineGlyphName = keyof typeof INLINE_GLYPHS;
 
 /**
- * Glyphs the <Icon/> bundle already ships. 自动化 / 清理缓存 reuse `sparkles`
- * and `trash` instead of inlining a path this file could import, so only the
- * genuinely missing artwork lives in INLINE_GLYPHS.
+ * Glyphs the <Icon/> bundle already ships. 清理缓存 reuses `trash` and the
+ * permission / update rows reuse `shield` and `refresh`, instead of inlining a
+ * path this file could import, so only the genuinely missing artwork lives in
+ * INLINE_GLYPHS.
  */
 const BUNDLED_GLYPHS = [
   'shield',
@@ -785,8 +664,8 @@ type SettingsRowData = {
   icon: RowGlyphName;
   /**
    * i18n key for a value that never changes while the screen is open (品牌色,
-   * 陀螺仪, the version line). Live values (sync / language / automation /
-   * license / cache / about) are resolved by SettingsList instead.
+   * 陀螺仪, the version line). Live values (sync / language / license /
+   * cache / about) are resolved by SettingsList instead.
    */
   valueKey?: string;
   /** Rows the WebView routes to a page: open the real screen, not a sheet. */
@@ -807,8 +686,8 @@ type ResolvedRow = SettingsRowData & { label: string; value?: string };
 
 
 /**
- * The eight `.list-group` blocks of the screen, in order:
- * sync | language + appearance | automation (+ 自动化自检) | permissions |
+ * The seven `.list-group` blocks of the screen, in order:
+ * sync | language + appearance | permissions |
  * backup + license + cache | update | 关于与帮助 (manual / privacy / terms) |
  * 关于.
  *
@@ -816,7 +695,7 @@ type ResolvedRow = SettingsRowData & { label: string; value?: string };
  * are separated by the list's one 12px rhythm (ITEM_GAP) and nothing else — the
  * old 12/600 section titles are gone, so no skipped line sits above a card.
  *
- * The value of sync / language / automation / license is resolved
+ * The value of sync / language / license is resolved
  * from the live settings slice by `SettingsList`; the remaining values are
  * i18n keys (品牌色, and the version line), so this module never subscribes to
  * the store on its own. The two rows whose value is a library count — 清理缓存 and
@@ -825,9 +704,9 @@ type ResolvedRow = SettingsRowData & { label: string; value?: string };
  *
  * 系统语言 / 外观自定义 carry an `inline` panel and open
  * under their row; every other row either navigates or opens its sheet. 权限配置
- * and 自动化自检 route to a page instead: this port follows the WebView for
- * 权限配置 (navigation → Permissions) and adds 自动化自检 → Diagnostics for the
- * automation self-check. The 关于与帮助 block is the same shape: its three rows
+ * routes to a page instead: this port follows the WebView (navigation →
+ * Permissions). The 自动化 and 自动化自检 rows are gone because the Permissions
+ * page owns the same automation controls. The 关于与帮助 block is the same shape: its three rows
  * carry a LegalDocId and push the Legal screen instead of opening a sheet. 关于
  * opens its sheet like any other panel.
  */
@@ -859,18 +738,6 @@ const GROUPS: readonly {
         icon: 'brush',
         valueKey: 'settings.values.brandColor',
         inline: 'appearance',
-      },
-    ],
-  },
-  {
-    // 自动化: 后台常驻 + 唤醒精度 + 精确闹钟授权; 自动化自检 audits them
-    key: 'automation',
-    rows: [
-      { key: 'automation', labelKey: 'settings.rows.automation', icon: 'sparkles' },
-      {
-        key: 'diagnostics',
-        labelKey: 'settings.rows.diagnostics',
-        icon: 'refresh',
       },
     ],
   },
@@ -932,7 +799,7 @@ const LEGAL_BY_ROW: Readonly<Record<string, LegalDocId>> = (() => {
 })();
 
 /*
- * The live row values (sync / language / automation / license) and the two
+ * The live row values (sync / language / license) and the two
  * library counts used to be resolved here from a `Settings` snapshot. They now
  * live in `SettingsList`, which subscribes to the raw primitives and translates
  * them with the live `t` — a change of language must rebuild the values too.
@@ -947,7 +814,6 @@ const LEGAL_BY_ROW: Readonly<Record<string, LegalDocId>> = (() => {
  */
 type SheetState =
   | { kind: 'sync' }
-  | { kind: 'automation' }
   | { kind: 'backup' }
   | { kind: 'license' }
   | { kind: 'cache' }
@@ -956,7 +822,6 @@ type SheetState =
 
 /** Module constants so re-opening a sheet is the same identity every time. */
 const SYNC_SHEET: SheetState = { kind: 'sync' };
-const AUTOMATION_SHEET: SheetState = { kind: 'automation' };
 const BACKUP_SHEET: SheetState = { kind: 'backup' };
 const LICENSE_SHEET: SheetState = { kind: 'license' };
 const CACHE_SHEET: SheetState = { kind: 'cache' };
@@ -965,7 +830,6 @@ const ABOUT_SHEET: SheetState = { kind: 'about' };
 /** The one title line of a sheet; nothing inside the body repeats it. */
 const SHEET_TITLE_KEYS: Record<SheetState['kind'], string> = {
   sync: 'settings.sheetTitles.sync',
-  automation: 'settings.sheetTitles.automation',
   backup: 'settings.sheetTitles.backup',
   license: 'settings.sheetTitles.license',
   cache: 'settings.sheetTitles.cache',
@@ -1378,7 +1242,7 @@ function ownsInlineRow(
  * array (e.g. when the wallpaper count changed for the 清理缓存 group), but a
  * group whose displayed rows are all identical must not re-render. A flip of
  * `expandedRow` only re-renders the groups that own one of the two row ids, so
- * opening 系统语言 does not touch the 自动化 card.
+ * opening 系统语言 does not touch the 权限配置 card.
  *
  * A row that carries an `inline` panel becomes an ExpandableRow — it expands
  * under itself instead of calling `onPressRow`; the open / closed state lives
@@ -1549,43 +1413,6 @@ const SheetValue = memo(function SheetValue({
     <Text style={monospace ? SHEET_VALUE_MONO : styles.sheetRowValue} numberOfLines={1}>
       {children}
     </Text>
-  );
-});
-
-/**
- * `.perm-badge`-style pill: 激活 is the green "on" tone, everything else the
- * neutral wash. Used by 唤醒精度 for 精确 / 非精确 and by 去授权 as the button
- * plate (with the accent as its ink). The plate / ink arrays are memoised per
- * (tone, colour) pair.
- */
-const Pill = memo(function Pill({
-  label,
-  tone,
-  color,
-}: {
-  label: string;
-  tone: 'on' | 'off';
-  /** Overrides the pill ink — the 去授权 button passes the live accent. */
-  color?: string;
-}) {
-  const looks = useMemo(() => {
-    const on = tone === 'on';
-    return {
-      plate: [styles.pill, on ? styles.pillOn : styles.pillOff],
-      ink: [
-        styles.pillText,
-        on ? styles.pillTextOn : styles.pillTextOff,
-        color ? { color } : null,
-      ],
-    };
-  }, [color, tone]);
-
-  return (
-    <View style={looks.plate}>
-      <Text style={looks.ink} numberOfLines={1}>
-        {label}
-      </Text>
-    </View>
   );
 });
 
@@ -2134,119 +1961,6 @@ const InlinePanel = memo(function InlinePanel({ id }: { id: InlinePanelId }) {
   }
 });
 
-/**
- * 自动化 — 后台常驻, 唤醒精度 and the exact-alarm grant.
- *
- * The switch is the source of truth: it writes `settings.keepAlive` first and
- * then asks the native module to start / stop a foreground service when one is
- * exposed (the shipped module exposes none, so 仅保存设置 is the mechanism that
- * runs). 唤醒精度 reads `hasExactAlarmPermission()` when the sheet opens and
- * again on every return to the foreground, so coming back from the system page
- * updates the pill. 精确闹钟权限 is the button that opens that page.
- */
-const AutomationBody = memo(function AutomationBody() {
-  const t = useT();
-  const keepAlive = useStore(state => readKeepAlive(state.settings));
-  const accent = useAccentColor();
-  const switchColors = useSwitchColors(accent);
-  /** null until the first query resolves — the pill reads 检测中. */
-  const [exactAlarm, setExactAlarm] = useState<boolean | null>(null);
-  /** A failed bridge call, shown in the 后台服务 row instead of its mechanism. */
-  const [serviceNote, setServiceNote] = useState<string | null>(null);
-
-  useEffect(() => {
-    let alive = true;
-    const refresh = () => {
-      hasExactAlarmPermission()
-        .then(granted => {
-          if (alive) setExactAlarm(granted);
-        })
-        .catch(() => {
-          if (alive) setExactAlarm(false);
-        });
-    };
-    refresh();
-    // returning from the system settings page must re-read the grant
-    const subscription = AppState.addEventListener('change', next => {
-      if (next === 'active') refresh();
-    });
-    return () => {
-      alive = false;
-      subscription.remove();
-    };
-  }, []);
-
-  const toggleKeepAlive = useCallback((next: boolean) => {
-    patchExtraSettings({ keepAlive: next });
-    setServiceNote(null);
-    syncForegroundService(next).then(result => {
-      if (result === 'error') setServiceNote(t('settings.automation.serviceError'));
-    });
-  }, [t]);
-
-  const handleExactAlarm = useCallback(() => {
-    openExactAlarmSettings();
-  }, []);
-
-  /** Native proxy lookup once per mount — the render path never probes it. */
-  const mechanism = useMemo(
-    () =>
-      hasKeepAliveBridge()
-        ? t('settings.automation.serviceSystem')
-        : t('settings.automation.serviceSetting'),
-    [t],
-  );
-
-  return (
-    <>
-      <SheetRow
-        label={t('settings.automation.keepAlive')}
-        control={
-          <Switch
-            value={keepAlive}
-            onValueChange={toggleKeepAlive}
-            trackColor={switchColors}
-            thumbColor={WHITE}
-            ios_backgroundColor={colors.surface3}
-          />
-        }
-      />
-      <SheetRow
-        divider
-        label={t('settings.automation.service')}
-        control={<SheetValue>{serviceNote ?? mechanism}</SheetValue>}
-      />
-      <SheetRow
-        divider
-        label={t('settings.automation.wakeAccuracy')}
-        control={
-          <Pill
-            label={
-              exactAlarm === null
-                ? t('settings.automation.checking')
-                : exactAlarm
-                  ? t('settings.automation.exact')
-                  : t('settings.automation.notExact')
-            }
-            tone={exactAlarm === true ? 'on' : 'off'}
-          />
-        }
-      />
-      <SheetRow
-        divider
-        label={t('settings.automation.exactAlarm')}
-        onPress={handleExactAlarm}
-        control={
-          <Pill
-            label={t('settings.automation.grant')}
-            tone="off"
-            color={accent}
-          />
-        }
-      />
-    </>
-  );
-});
 
 /**
  * 清理缓存 — the library count, the 未引用 count, and 清理未引用壁纸.
@@ -2794,8 +2508,6 @@ const SheetBody = memo(function SheetBody({ sheet, onClose }: SheetBodyProps) {
   switch (sheet.kind) {
     case 'sync':
       return <SyncBody />;
-    case 'automation':
-      return <AutomationBody />;
     case 'backup':
       return <BackupBody />;
     case 'license':
@@ -3225,7 +2937,6 @@ const SettingsList = memo(function SettingsList({
   const syncUrl = useStore(state => state.settings.syncUrl);
   const syncEnabled = useStore(state => state.settings.syncEnabled);
   const languagePreference = useStore(state => state.settings.language);
-  const keepAlive = useStore(state => readKeepAlive(state.settings));
   const licenceActive = useStore(
     state => licenceFromSettings(state.settings) !== null,
   );
@@ -3249,9 +2960,6 @@ const SettingsList = memo(function SettingsList({
           ? t('settings.values.webdavEnabled')
           : t('settings.values.webdavConfigured'),
       language: t(languageRow.labelKey),
-      automation: keepAlive
-        ? t('settings.values.keepAliveOn')
-        : t('settings.values.keepAliveOff'),
       license: licenceActive
         ? t('settings.values.licenseActive')
         : t('settings.values.licenseInactive'),
@@ -3278,7 +2986,6 @@ const SettingsList = memo(function SettingsList({
     });
     return resolved;
   }, [
-    keepAlive,
     languagePreference,
     licenceActive,
     poolCount,
@@ -3436,7 +3143,7 @@ export default function SettingsScreen() {
    * The screen's ONE row handler — every plain row hands over its id and nothing
    * else, so the callback identity never follows a row's displayed value. Rows
    * with a `legal` destination push the Legal page (the WebView's #/legal/<id>);
-   * 权限配置 / 自动化自检 push their screens; every other row opens its sheet.
+   * 权限配置 pushes its screen; every other row opens its sheet.
    * 检查更新 is the exception: it runs its own network check in place.
    * The two `inline` rows never reach this handler: ExpandableRow toggles its
    * own panel instead of pressing through.
@@ -3451,9 +3158,6 @@ export default function SettingsScreen() {
       switch (rowId) {
         case 'sync':
           setSheet(SYNC_SHEET);
-          return;
-        case 'automation':
-          setSheet(AUTOMATION_SHEET);
           return;
         case 'backup':
           setSheet(BACKUP_SHEET);
@@ -3475,10 +3179,6 @@ export default function SettingsScreen() {
         case 'permissions':
           // the WebView navigates to #/permissions; this is that page
           navigation.navigate('Permissions');
-          return;
-        case 'diagnostics':
-          // 自动化自检: the in-app automation self-check page
-          navigation.navigate('Diagnostics');
           return;
         default:
           return;
@@ -3914,20 +3614,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   radioDot: { width: 10, height: 10, borderRadius: 5 },
-
-  /** `.perm-badge` pill: 10 4, fully rounded, 12/700 ink. */
-  pill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 999,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pillOn: { backgroundColor: PILL_ON_BG },
-  pillOff: { backgroundColor: PILL_OFF_BG },
-  pillText: { fontSize: 12, fontWeight: '700', lineHeight: 16 },
-  pillTextOn: { color: PILL_ON_INK },
-  pillTextOff: { color: PILL_OFF_INK },
 
   swatchRow: { flexDirection: 'row', gap: 8 },
   swatch: {

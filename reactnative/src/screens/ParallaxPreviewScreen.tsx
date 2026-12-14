@@ -5,31 +5,28 @@
  * It paints the rule's own photos full-bleed and cross-fades the current photo
  * into the next one from the device's tilt, driven by the native
  * `WallflowParallaxTilt` stream (`ParallaxTiltModule`). There is no timer and
- * no auto-rotation: the tilt mapping (dead zone, degrees per photo, loop wrap)
- * is the live wallpaper's, so the preview shows the same dissolve the
- * `ParallaxWallpaperService` engine would paint in the user's hand.
+ * no auto-rotation: the tilt mapping (1.5° dead zone, loop wrap, smoothstep
+ * dissolve) is the live wallpaper's, with the preview's 16.5°-per-photo step
+ * instead of the engine's 15° so it is 10 % less sensitive; the preview shows
+ * the same dissolve the `ParallaxWallpaperService` engine would paint in the
+ * user's hand.
  *
  * The lock-screen date + clock are painted over the photos, matching the
  * PreviewScreen lock overlay (16/700 date, 92/700 clock at insets.top + 66).
  * There is no tab bar and no bottom scrim: this screen sets the shared
  * `setPreviewImmersive` flag while focused, just like the photo lightbox. The
- * rest of the chrome (back disc, hint, 设为 button) auto-hides after three
- * seconds without a touch and returns on the next touch; the photo and clock
- * stay visible.
+ * rest of the chrome is just the back disc and the hint. This screen is a
+ * read-only preview: it has no apply button and no auto-hiding chrome, so the
+ * photo and clock stay visible for the whole session.
  *
- * 启用陀螺仪壁纸 stores the rule's photos through the same JS bridge the rule's
- * native apply relies on (`setParallaxWallpaper` → `files/parallax/`), then
- * turns the rule on so `syncRules` pushes it to `RuleRunner.applyParallax`.
- * A refused direct bind (the OS's normal answer for a third-party
- * `setWallpaperComponent`) shows the first photo as a still lock + home
- * wallpaper at once and reveals a 去系统确认动态壁纸 button; the page never
- * opens the picker by itself and never pretends the live effect was applied.
+ * The rule page's 设为壁纸 action stores the rule's photos and opens the system
+ * live-wallpaper picker, where the user confirms Android's live wallpaper. This
+ * preview only mirrors the tilt-driven dissolve.
  */
 import React, {
   useCallback,
   useEffect,
   useMemo,
-  useRef,
   useState,
 } from 'react';
 import {
@@ -57,22 +54,15 @@ import {
   stopParallaxTiltPreview,
   subscribeParallaxTilt,
 } from '../native/parallax';
-import {
-  applyWallpaperDetailed,
-  openParallaxPicker,
-  setParallaxWallpaper,
-} from '../native/wallpaper';
-import { success as successHaptic, tap } from '../services/haptics';
+import { tap } from '../services/haptics';
 import { useStore } from '../store/state';
-import { colors, radius, space } from '../theme';
+import { colors, space } from '../theme';
 import { setPreviewImmersive } from './PreviewScreen';
 import type { RootStackParamList } from '../../App';
 
 /* ------------------------------------------------------------------ tokens */
 
 const GUTTER = space.gutter;
-/** The back disc, hint and 设为 button disappear after this idle stretch. */
-const CHROME_HIDE_MS = 3000;
 /** `.pv-lock` padding-top: status bar + 66. */
 const LOCK_TOP_GAP = 66;
 /** `.preview__chrome` top: status bar + 6, on the 17px gutter. */
@@ -83,15 +73,6 @@ const CHROME_ICON = 19;
 const SAFE_BOTTOM_MIN = 12;
 /** base.css's --safe-bottom floor plus a little breathing room. */
 const FOOTER_BOTTOM_GAP = 16;
-const FOOTER_GAP = 10;
-const ACTION_HEIGHT = 56;
-const ACTION_RADIUS = radius.lg;
-
-/** The status keys this page can show, resolved with the live `t`. */
-const STATUS_APPLIED = 'parallaxPreview.statusApplied';
-const STATUS_NEEDS_CONFIRM = 'parallaxPreview.statusNeedsConfirm';
-const STATUS_PICKER = 'parallaxPreview.statusPicker';
-const STATUS_FAILED = 'parallaxPreview.statusFailed';
 
 /* ----------------------------------------------------------------- utils */
 
@@ -126,7 +107,6 @@ export default function ParallaxPreviewScreen() {
     state.rules.find(item => item.id === ruleId),
   );
   const wallpapers = useStore(state => state.wallpapers);
-  const activateParallaxRule = useStore(state => state.activateParallaxRule);
 
   const uris = useMemo(
     () => (rule ? resolveParallaxUris(rule, wallpapers) : []),
@@ -135,17 +115,8 @@ export default function ParallaxPreviewScreen() {
   const count = uris.length;
 
   const [now, setNow] = useState(() => new Date());
-  const [busy, setBusy] = useState(false);
-  const [status, setStatus] = useState<string | null>(null);
-  /**
-   * The direct live bind was refused. Only then does the "去系统确认动态壁纸"
-   * button appear — the page never jumps to the picker on its own.
-   */
-  const [needsConfirm, setNeedsConfirm] = useState(false);
   /** The engine's absolute pager position, fed by the native tilt stream. */
   const [tiltPosition, setTiltPosition] = useState(0);
-  const [chromeVisible, setChromeVisible] = useState(true);
-  const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   /* ------------------------------------------------------ immersive shell */
 
@@ -173,36 +144,14 @@ export default function ParallaxPreviewScreen() {
     return () => clearTimeout(timer);
   }, []);
 
-  /* ------------------------------------------------------------ the chrome */
-
-  /**
-   * Show the chrome and (re)arm the idle hide. It is called for every touch
-   * anywhere on the screen (the root's capture handler), so touching the
-   * photo brings the controls back and touching a control keeps them around.
-   */
-  const showChrome = useCallback(() => {
-    setChromeVisible(true);
-    if (hideTimer.current) clearTimeout(hideTimer.current);
-    hideTimer.current = setTimeout(() => {
-      hideTimer.current = null;
-      setChromeVisible(false);
-    }, CHROME_HIDE_MS);
-  }, []);
-
-  useEffect(() => {
-    showChrome();
-    return () => {
-      if (hideTimer.current) clearTimeout(hideTimer.current);
-      hideTimer.current = null;
-    };
-  }, [showChrome]);
-
   /* ----------------------------------------------------------- the preview */
 
   /**
    * The accelerometer lives only while this preview is focused. The native
-   * helper resets its resting angle on every start, and every sample is the
-   * same pager position the live wallpaper engine keeps.
+   * helper resets its resting angle on every start and emits the normalised
+   * pager position with the same mapping as the live wallpaper engine (the
+   * preview's 16.5°-per-photo step is 10 % less sensitive than the engine's
+   * 15°). The frame render below applies the same smoothstep dissolve.
    */
   useFocusEffect(
     useCallback(() => {
@@ -232,79 +181,6 @@ export default function ParallaxPreviewScreen() {
     if (navigation.canGoBack()) navigation.goBack();
   }, [navigation]);
 
-  /**
-   * 启用陀螺仪壁纸. Store the rule's photos (the exact native stack the rule
-   * applies) and attempt the direct live bind. A refused bind never jumps to
-   * the system picker: the first photo is written as a still lock + home
-   * wallpaper at once, and a separate 去系统确认动态壁纸 button appears so the
-   * user decides when to open the picker.
-   */
-  const handleApply = useCallback(async () => {
-    if (busy || !rule || count === 0) return;
-
-    tap();
-    showChrome();
-    setBusy(true);
-    setStatus(null);
-    setNeedsConfirm(false);
-    try {
-      const result = await setParallaxWallpaper(uris);
-      if (result.ok && !result.needsPick) {
-        successHaptic();
-        activateParallaxRule(ruleId);
-        setStatus(STATUS_APPLIED);
-        return;
-      }
-
-      // Direct bind refused / unavailable: make the change visible right away
-      // with the first photo as a normal lock + home wallpaper.
-      const fallback = await applyWallpaperDetailed(uris[0], 'both');
-      if (fallback.ok) {
-        successHaptic();
-        activateParallaxRule(ruleId);
-        setNeedsConfirm(true);
-        setStatus(STATUS_NEEDS_CONFIRM);
-      } else {
-        // The live stack is stored, so the system route can still finish it.
-        setNeedsConfirm(true);
-        setStatus(STATUS_FAILED);
-      }
-    } finally {
-      setBusy(false);
-    }
-  }, [
-    activateParallaxRule,
-    busy,
-    count,
-    rule,
-    ruleId,
-    showChrome,
-    uris,
-  ]);
-
-  /**
-   * 去系统确认动态壁纸 — runs only when the user taps the button shown after
-   * a refused direct bind. Opening the picker is the only route that can make
-   * the OS accept a third-party WallpaperService.
-   */
-  const handleConfirmLive = useCallback(async () => {
-    if (busy) return;
-    tap();
-    showChrome();
-    setBusy(true);
-    try {
-      const opened = await openParallaxPicker();
-      if (!opened) {
-        setStatus(STATUS_FAILED);
-        return;
-      }
-      activateParallaxRule(ruleId);
-      setStatus(STATUS_PICKER);
-    } finally {
-      setBusy(false);
-    }
-  }, [activateParallaxRule, busy, ruleId, showChrome]);
-
   /* -------------------------------------------------------------- render */
 
   const safeBottom = Math.max(insets.bottom, SAFE_BOTTOM_MIN);
@@ -323,10 +199,7 @@ export default function ParallaxPreviewScreen() {
   const showIncoming = count > 1 && fraction > 0.001;
 
   return (
-    <View
-      style={styles.root}
-      onTouchStartCapture={showChrome}
-    >
+    <View style={styles.root}>
       {count > 0 ? (
         <View style={styles.stage} pointerEvents="none">
           <Image
@@ -364,78 +237,29 @@ export default function ParallaxPreviewScreen() {
         </View>
       ) : null}
 
-      {chromeVisible ? (
-        <>
-          {/* Top-left back, same 38px surface disc as the photo lightbox. */}
-          <View
-            style={[styles.chrome, { top: insets.top + CHROME_TOP_GAP }]}
-            pointerEvents="box-none"
-          >
-            <ScalePressable
-              style={styles.circle}
-              pressedScale={0.9}
-              onPress={goBack}
-              accessibilityRole="button"
-              accessibilityLabel={t('parallaxPreview.backA11y')}
-            >
-              <Icon name="chevronLeft" size={CHROME_ICON} color={colors.text} />
-            </ScalePressable>
-          </View>
+      {/* Top-left back, same 38px surface disc as the photo lightbox. */}
+      <View
+        style={[styles.chrome, { top: insets.top + CHROME_TOP_GAP }]}
+        pointerEvents="box-none"
+      >
+        <ScalePressable
+          style={styles.circle}
+          pressedScale={0.9}
+          onPress={goBack}
+          accessibilityRole="button"
+          accessibilityLabel={t('parallaxPreview.backA11y')}
+        >
+          <Icon name="chevronLeft" size={CHROME_ICON} color={colors.text} />
+        </ScalePressable>
+      </View>
 
-          <View
-            style={[styles.footer, { bottom: safeBottom + FOOTER_BOTTOM_GAP }]}
-            pointerEvents="box-none"
-          >
-            {status ? (
-              <View style={styles.statusPill} pointerEvents="none">
-                <Text
-                  style={styles.statusText}
-                  accessibilityLiveRegion="polite"
-                  numberOfLines={3}
-                >
-                  {t(status)}
-                </Text>
-              </View>
-            ) : null}
-
-            <Text style={styles.hint} pointerEvents="none">
-              {t('parallaxPreview.hint')}
-            </Text>
-
-            {needsConfirm ? (
-              <ScalePressable
-                style={styles.confirmAction}
-                pressedScale={0.97}
-                onPress={() => {
-                  void handleConfirmLive();
-                }}
-                disabled={busy}
-                accessibilityRole="button"
-                accessibilityLabel={t('parallaxPreview.confirmLiveA11y')}
-                accessibilityState={busy ? { disabled: true } : undefined}
-              >
-                <Text style={styles.confirmActionText}>
-                  {t('parallaxPreview.confirmLive')}
-                </Text>
-              </ScalePressable>
-            ) : null}
-
-            <ScalePressable
-              style={[styles.action, hidden && styles.actionDisabled]}
-              pressedScale={0.97}
-              onPress={handleApply}
-              disabled={hidden || busy}
-              accessibilityRole="button"
-              accessibilityLabel={t('parallaxPreview.enableA11y')}
-              accessibilityState={hidden || busy ? { disabled: true } : undefined}
-            >
-              <Text style={[styles.actionText, hidden && styles.actionTextDisabled]}>
-                {busy ? t('parallaxPreview.applying') : t('parallaxPreview.enable')}
-              </Text>
-            </ScalePressable>
-          </View>
-        </>
-      ) : null}
+      {/* Hint stays visible: this preview has no apply button and no auto-hide. */}
+      <View
+        style={[styles.footer, { bottom: safeBottom + FOOTER_BOTTOM_GAP }]}
+        pointerEvents="none"
+      >
+        <Text style={styles.hint}>{t('parallaxPreview.hint')}</Text>
+      </View>
     </View>
   );
 }
@@ -502,28 +326,12 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
 
-  /* bottom hint + 启用光栅壁纸 ------------------------------------------- */
+  /* bottom hint — the only footer content on this read-only preview. */
   footer: {
     position: 'absolute',
     left: GUTTER,
     right: GUTTER,
-    gap: FOOTER_GAP,
     zIndex: 5,
-  },
-  statusPill: {
-    alignSelf: 'center',
-    maxWidth: '100%',
-    paddingVertical: 9,
-    paddingHorizontal: 14,
-    borderRadius: 999,
-    backgroundColor: 'rgba(30, 29, 34, 0.96)',
-  },
-  statusText: {
-    color: colors.text2,
-    fontSize: 12,
-    fontWeight: '600',
-    lineHeight: 17,
-    textAlign: 'center',
   },
   hint: {
     color: colors.text3,
@@ -532,33 +340,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     paddingHorizontal: 8,
   },
-  action: {
-    height: ACTION_HEIGHT,
-    borderRadius: ACTION_RADIUS,
-    backgroundColor: colors.accent,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  confirmAction: {
-    height: 48,
-    borderRadius: radius.lg,
-    backgroundColor: colors.surface2,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  confirmActionText: {
-    color: colors.text,
-    fontSize: 15,
-    fontWeight: '600',
-  },
-  actionDisabled: { backgroundColor: colors.surface2 },
-  actionText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '600',
-    letterSpacing: -0.1,
-  },
-  actionTextDisabled: { color: colors.text3 },
 
   /* empty ----------------------------------------------------------------- */
   empty: {

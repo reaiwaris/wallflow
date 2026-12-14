@@ -637,6 +637,7 @@ export const zh = {
     applyWallpaper: '设为壁纸',
     applying: '设置中…',
     applyA11y: '设为陀螺仪壁纸',
+    pickerConfirm: '请在系统面板中确认',
     target: {
       lock: '仅锁屏',
       home: '仅主屏',
@@ -646,8 +647,6 @@ export const zh = {
     stateActive: '正在使用',
     statusPicker: '已在系统面板中选择「WallFlow 陀螺仪」即可生效',
     statusApplied: '已设为陀螺仪壁纸',
-    statusNeedsConfirm:
-      '已先设为静态壁纸；动态效果还需在系统动态壁纸选择器中确认一次',
     statusFailed: '设置失败，请稍后重试',
   },
 
@@ -655,16 +654,6 @@ export const zh = {
     openA11y: '预览陀螺仪壁纸',
     backA11y: '返回',
     hint: '倾斜手机时壁纸会随方向翻页（系统动态壁纸）',
-    enable: '启用陀螺仪壁纸',
-    applying: '启用中…',
-    enableA11y: '启用陀螺仪壁纸',
-    confirmLive: '去系统确认动态壁纸',
-    confirmLiveA11y: '去系统确认动态壁纸',
-    statusApplied: '已设为陀螺仪壁纸',
-    statusNeedsConfirm:
-      '已先设为静态壁纸；动态效果还需在系统动态壁纸选择器中确认一次',
-    statusPicker: '请在系统面板中选择「WallFlow 陀螺仪」完成启用',
-    statusFailed: '设置失败，请稍后重试',
     empty: '这条规则还没有可预览的图片',
   },
 

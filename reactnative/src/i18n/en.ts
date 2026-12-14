@@ -640,6 +640,7 @@ export const en: Dictionary = {
     applyWallpaper: 'Set wallpaper',
     applying: 'Applying…',
     applyA11y: 'Set gyroscope wallpaper',
+    pickerConfirm: 'Confirm in the system panel',
     target: {
       lock: 'Lock screen only',
       home: 'Home screen only',
@@ -649,8 +650,6 @@ export const en: Dictionary = {
     stateActive: 'In use',
     statusPicker: 'Choose “WallFlow Gyroscope” in the system panel to apply it',
     statusApplied: 'Gyroscope wallpaper set',
-    statusNeedsConfirm:
-      'Static wallpaper set for now; the animated effect still needs one confirmation in the system live-wallpaper picker',
     statusFailed: 'Failed to apply. Try again later.',
   },
 
@@ -658,16 +657,6 @@ export const en: Dictionary = {
     openA11y: 'Preview gyroscope wallpaper',
     backA11y: 'Back',
     hint: 'Tilt the phone and the wallpaper flips with the direction (system live wallpaper)',
-    enable: 'Enable gyroscope wallpaper',
-    applying: 'Enabling…',
-    enableA11y: 'Enable gyroscope wallpaper',
-    confirmLive: 'Confirm live wallpaper in system',
-    confirmLiveA11y: 'Confirm live wallpaper in system',
-    statusApplied: 'Gyroscope wallpaper set',
-    statusNeedsConfirm:
-      'Static wallpaper set for now; the animated effect still needs one confirmation in the system live-wallpaper picker',
-    statusPicker: 'Choose “WallFlow Gyroscope” in the system panel to finish',
-    statusFailed: 'Failed to apply. Try again later.',
     empty: 'This rule has no photos to preview yet',
   },
 

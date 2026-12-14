@@ -182,7 +182,7 @@ import { FloatingAdd } from '../components/FloatingAdd';
 import ScalePressable from '../components/Pressable/ScalePressable';
 import { RuleEditorSheet } from '../components/RuleEditorSheet';
 import { TopBar } from '../components/TopBar';
-import { success as successHaptic, tap } from '../services/haptics';
+import { tap } from '../services/haptics';
 import {
   localizedRuleDescription,
   localizedRuleName,
@@ -190,7 +190,7 @@ import {
 } from '../i18n';
 import { resolveParallaxUris } from '../native/parallax';
 import {
-  applyWallpaperDetailed,
+  openParallaxPicker,
   setParallaxWallpaper,
 } from '../native/wallpaper';
 import { ruleDefaultName, ruleDisplayName } from '../store/ruleEngine';
@@ -1464,7 +1464,7 @@ export default function RuleScreen() {
   const [selection, setSelection] = useState<SelectionState | null>(null);
   /** A parallax wallpaper write is in flight. */
   const [applyingParallax, setApplyingParallax] = useState(false);
-  /** i18n key of the last parallax apply result, shown above the eye. */
+  /** i18n key of the picker hint, shown above the eye after 设为壁纸. */
   const [parallaxStatus, setParallaxStatus] = useState<string | null>(null);
 
   /**
@@ -1590,14 +1590,14 @@ export default function RuleScreen() {
   }, [ruleId, setRuleActive]);
 
   /**
-   * 设为壁纸 — apply the rule's stack immediately.
+   * 设为壁纸 — store the rule's stack and open the system live-wallpaper picker
+   * straight away.
    *
-   * `setParallaxWallpaper` stores the layers and attempts the direct bind; its
-   * `ok` is the live-bind verdict. When the system refuses that bind, the page
-   * never navigates to system settings: it writes the first photo as a normal
-   * lock + home wallpaper so the change is visible at once, then says the
-   * animated effect still needs one system confirmation. Either successful
-   * write makes this rule the owner (other active rules are switched off).
+   * Android requires the user to confirm a third-party WallpaperService in the
+   * system panel, so this page never attempts a direct bind or writes a still
+   * fallback first: it stores the layers and hands off to the picker. Once the
+   * picker is open this rule becomes the live-wallpaper owner and the one-line
+   * status tells the user to confirm there.
    */
   const applyParallax = useCallback(async () => {
     if (applyingParallax) return;
@@ -1613,31 +1613,14 @@ export default function RuleScreen() {
     setApplyingParallax(true);
     setParallaxStatus(null);
     try {
-      // 1. Store the layers and try the direct live-wallpaper bind first —
-      //    binding a live wallpaper is only reliable BEFORE a static bitmap
-      //    overwrites the manager, so the static write must stay a fallback.
-      const result = await setParallaxWallpaper(uris);
-
-      if (result.ok && !result.needsPick) {
-        successHaptic();
-        activateParallaxRule(ruleId);
-        setParallaxStatus('parallax.statusApplied');
-        return;
-      }
-
-      // 2. Direct bind refused / unavailable: write the first photo as a still
-      //    lock + home wallpaper so the user sees a change at once.
-      let fallback = await applyWallpaperDetailed(uris[0], 'both');
-      if (!fallback.ok) fallback = await applyWallpaperDetailed(uris[0], 'lock');
-      if (!fallback.ok) fallback = await applyWallpaperDetailed(uris[0], 'home');
-
-      if (!fallback.ok) {
-        setParallaxStatus('parallax.statusFailed');
-        return;
-      }
-      successHaptic();
+      // 1. Store the layers; the picker reads this exact stack.
+      await setParallaxWallpaper(uris);
+      // 2. Go straight to the system live-wallpaper picker — no direct-bind
+      //    verdict is inspected and no still fallback is written.
+      const opened = await openParallaxPicker();
+      if (!opened) return;
       activateParallaxRule(ruleId);
-      setParallaxStatus('parallax.statusNeedsConfirm');
+      setParallaxStatus('parallax.pickerConfirm');
     } finally {
       setApplyingParallax(false);
     }
@@ -2165,9 +2148,8 @@ export default function RuleScreen() {
           bottom, 56 high, radius 16 and #1E1D22, but as wide as a card
           (screen − 34). Its own responder keeps taps on the bar's surface from
           bubbling to the screen's clear-selection press. */}
-      {/* The last apply result: a refused live bind still set the first photo
-          as a still wallpaper, so the line explains the one remaining system
-          confirmation instead of showing 已启用 / 未启用. */}
+      {/* 设为壁纸 stores the stack and opens the system picker; this one line
+          tells the user the remaining step is confirming in that panel. */}
       {isParallax && parallaxStatus ? (
         <View
           pointerEvents="none"
@@ -2593,8 +2575,8 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
 
-  /* 设为壁纸 status — one line above the eye, explaining the remaining
-     system confirmation after a refused live bind. */
+  /* 设为壁纸 status — one short line above the eye telling the user to confirm
+     in the system live-wallpaper panel. */
   parallaxStatus: {
     position: 'absolute',
     left: GUTTER,

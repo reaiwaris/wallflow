@@ -221,7 +221,7 @@ internal object LiveWallpaperBinder {
  * simply eases the same pair back — there is no snap-back or page switch. A
  * step is eased with the same smoothstep over the whole interval, so it leaves
  * and arrives at rest, never overshoots, and settles without a rubber band.
- * The sensor target is mapped with [ANGLE_PER_PHOTO_DEGREES] (~30°) of tilt per
+ * The sensor target is mapped with [ANGLE_PER_PHOTO_DEGREES] (~15°) of tilt per
  * photo, and the *drawn* position is low-passed toward that target every frame
  * ([POSITION_SMOOTHING_ALPHA]) so a quick tilt glides instead of jumping. Both
  * photos are centre-covered to the surface. The end wraps back to the first
@@ -238,8 +238,8 @@ internal object LiveWallpaperBinder {
  * pulled back to that gravity-derived angle, so the mapping is absolute (a held
  * tilt keeps its photo and returning to an earlier tilt returns to its photo)
  * instead of accumulating gyro drift. One photo is
- * [ANGLE_PER_PHOTO_DEGREES] (~30°) of lateral tilt, with a
- * [TILT_DEAD_ZONE_DEGREES] (2°) dead zone around the resting pose. A device
+ * [ANGLE_PER_PHOTO_DEGREES] (~15°) of lateral tilt, with a
+ * [TILT_DEAD_ZONE_DEGREES] (1.5°) dead zone around the resting pose. A device
  * without a gyroscope still gets the absolute gravity-angle mapping; a device
  * without an accelerometer falls back to the integrated gyro angle. Redraws are
  * throttled to [FRAME_INTERVAL_MS].
@@ -1084,7 +1084,7 @@ class ParallaxWallpaperService : WallpaperService() {
          *
          * Zero slope at both ends, so the incoming photo settles instead of
          * slamming into place or springing past it (the "no rubber band"
-         * requirement); a peak slope of 1.5 in the middle keeps the ~30° step
+         * requirement); a peak slope of 1.5 in the middle keeps the ~15° step
          * moving while the whole interval stays continuous.
          */
         private fun easePageStep(progress: Float): Float {
@@ -1377,15 +1377,25 @@ class ParallaxWallpaperService : WallpaperService() {
         /** Degrees → radians, written out so the tuning stays a `const`. */
         private const val DEGREES_TO_RADIANS = 0.017453292f
 
-        /** One photo per realistic wrist tilt: ~30° of lateral roll. */
-        internal const val ANGLE_PER_PHOTO_DEGREES = 30f
+        /** One photo per realistic wrist tilt: ~15° of lateral roll. */
+        internal const val ANGLE_PER_PHOTO_DEGREES = 15f
 
-        /** The resting dead zone: the first 2° of tilt does not move the photo. */
-        internal const val TILT_DEAD_ZONE_DEGREES = 2f
+        /** The resting dead zone: the first 1.5° of tilt does not move the photo. */
+        internal const val TILT_DEAD_ZONE_DEGREES = 1.5f
+
+        /**
+         * The in-app preview's own mapping: 10 % less sensitive than the live
+         * wallpaper, so the same wrist tilt advances 10 % less there. It keeps
+         * the service's [TILT_DEAD_ZONE_DEGREES] and only widens the step.
+         */
+        internal const val PREVIEW_ANGLE_PER_PHOTO_DEGREES =
+            ANGLE_PER_PHOTO_DEGREES * 1.1f
 
         /** The same tuning in radians, for the sensor fusion maths and preview. */
         internal const val ANGLE_PER_PHOTO_RADIANS =
             ANGLE_PER_PHOTO_DEGREES * DEGREES_TO_RADIANS
+        internal const val PREVIEW_ANGLE_PER_PHOTO_RADIANS =
+            PREVIEW_ANGLE_PER_PHOTO_DEGREES * DEGREES_TO_RADIANS
         internal const val TILT_DEAD_ZONE_RADIANS =
             TILT_DEAD_ZONE_DEGREES * DEGREES_TO_RADIANS
 
@@ -1402,12 +1412,23 @@ class ParallaxWallpaperService : WallpaperService() {
         }
 
         /** Photos represented by a relative tilted angle (dead zone included). */
-        internal fun photosForTilt(angle: Float): Float {
+        internal fun photosForTilt(
+            angle: Float,
+            anglePerPhotoRadians: Float = ANGLE_PER_PHOTO_RADIANS
+        ): Float {
             val magnitude = abs(angle)
             if (magnitude <= TILT_DEAD_ZONE_RADIANS) return 0f
-            val photos = (magnitude - TILT_DEAD_ZONE_RADIANS) / ANGLE_PER_PHOTO_RADIANS
+            val photos = (magnitude - TILT_DEAD_ZONE_RADIANS) / anglePerPhotoRadians
             return if (angle < 0f) -photos else photos
         }
+
+        /**
+         * The preview's normalised progress: the same dead zone and loop wrap
+         * as the engine, but [PREVIEW_ANGLE_PER_PHOTO_RADIANS] per photo so the
+         * preview is 10 % less sensitive than the wallpaper it previews.
+         */
+        internal fun previewPhotosForTilt(angle: Float): Float =
+            photosForTilt(angle, PREVIEW_ANGLE_PER_PHOTO_RADIANS)
 
         /**
          * How strongly each accelerometer sample pulls the integrated gyro angle
@@ -1420,7 +1441,7 @@ class ParallaxWallpaperService : WallpaperService() {
         /**
          * The dissolve easing is the smoothstep `p*p*(3-2p)` (see
          * [easePageStep]): zero slope at both ends, so a photo eases in and out
-         * instead of springing past it, and a peak slope of 1.5 keeps the ~30°
+         * instead of springing past it, and a peak slope of 1.5 keeps the ~15°
          * step moving. It is written into the draw call, so there is no tuning
          * constant and therefore nothing to configure.
          */
@@ -1446,12 +1467,14 @@ class ParallaxWallpaperService : WallpaperService() {
  *
  * The live wallpaper owns its own sensor registration; a preview that is not
  * applied yet has no wallpaper surface, so this small React Native module
- * registers the accelerometer while the preview is mounted and emits the same
- * pager position the engine would show:
+ * registers the accelerometer while the preview is mounted and emits the
+ * normalised pager position using the engine's mapping, with the preview's
+ * 10 % less sensitive step:
  *
  *  - the gravity roll angle comes from [ParallaxWallpaperService.gravityTilt];
- *  - [ParallaxWallpaperService.photosForTilt] applies the same 2° dead zone and
- *    30°-per-photo step;
+ *  - [ParallaxWallpaperService.previewPhotosForTilt] applies the service's
+ *    1.5° dead zone and the preview's 16.5°-per-photo step (10 % wider than the
+ *    engine's 15°, so the preview is slightly less sensitive than the wallpaper);
  *  - the position wraps in `[0, count)`, so the screen's cross-fade loops just
  *    like the wallpaper.
  *
@@ -1486,7 +1509,7 @@ class ParallaxTiltModule(private val context: ReactApplicationContext) :
                 val angle = ParallaxWallpaperService.gravityTilt(event.values)
                 if (baseAngle.isNaN()) baseAngle = angle
                 val relative = angle - baseAngle
-                var next = ParallaxWallpaperService.photosForTilt(relative) %
+                var next = ParallaxWallpaperService.previewPhotosForTilt(relative) %
                     layerCount.toFloat()
                 if (next < 0f) next += layerCount
                 position = next

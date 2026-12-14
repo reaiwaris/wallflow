@@ -52,10 +52,12 @@ export function resolveParallaxUris(
 export const PARALLAX_TILT_EVENT = 'WallflowParallaxTilt';
 
 /**
- * One tilt sample: `progress` is the same absolute pager position (`0..count`)
- * the live wallpaper's `ParallaxWallpaperService` keeps, so the preview takes
- * the same dead zone, degrees-per-photo step and loop wrap. The fractional part
- * is the cross-fade of the current photo into the next one.
+ * One tilt sample: `progress` is the normalised pager position (`0..count`)
+ * the live wallpaper's `ParallaxWallpaperService` keeps. It uses the service's
+ * mapping — the same 1.5° dead zone, loop wrap and smoothstep cross-fade — with
+ * the preview's 16.5°-per-photo step instead of the wallpaper's 15°, so the
+ * preview is 10 % less sensitive than the applied wallpaper. The fractional
+ * part is the cross-fade of the current photo into the next one.
  */
 export type ParallaxTiltEvent = { progress: number };
 

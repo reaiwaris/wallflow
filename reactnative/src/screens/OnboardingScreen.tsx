@@ -3,10 +3,11 @@
  *
  * WHAT IT IS
  *
- *   brand      the WallFlow mark + wordmark, centred in a 52pt header that owns
- *              the status-bar inset (no TopBar: there is nothing to go back to)
  *   pages      one horizontal, paging FlatList:
  *                导入 → 专辑 → 规则 → 动态壁纸 → 权限
+ *              There is no brand header: the guide opens straight on the first
+ *              page's illustration, title and body (no TopBar: there is nothing
+ *              to go back to).
  *              Each page is the same block: a brand-coloured illustration (an
  *              accent radial-gradient halo with an accent icon in a tinted
  *              disc), a 24/700 title, a 14/--text-2 body. The last page carries
@@ -50,7 +51,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
-import Svg, { Circle, Defs, RadialGradient, Rect, Stop } from 'react-native-svg';
+import Svg, { Circle, Defs, RadialGradient, Stop } from 'react-native-svg';
 
 import { Icon, type IconName } from '../components/Icon';
 import ScalePressable from '../components/Pressable/ScalePressable';
@@ -74,12 +75,6 @@ const FOOTER_GAP = 24;
 /** The dots: 6px, 8 apart. */
 const DOT_SIZE = 6;
 const DOT_GAP = 8;
-
-/** The brand mark's own 16 × 24 box, drawn 1.75× so it reads at the top of a
- *  first-run page (28 × 42). */
-const BRAND_W = 16;
-const BRAND_H = 24;
-const BRAND_SCALE = 1.75;
 
 /** The illustration block: a 148pt accent halo with a 96pt tinted core disc. */
 const ILLUS_SIZE = 148;
@@ -146,26 +141,6 @@ const LAST_PAGE = PAGES.length - 1;
 
 /** Hoisted so the FlatList never sees a fresh key / layout callback. */
 const keyExtractor = (page: GuidePage) => page.key;
-
-/**
- * The brand mark: the same 16 × 24 geometry the Home header draws (three white
- * rounded bars and the accent tail), scaled up for the first screen.
- */
-function BrandMark() {
-  return (
-    <Svg
-      width={BRAND_W * BRAND_SCALE}
-      height={BRAND_H * BRAND_SCALE}
-      viewBox={`0 0 ${BRAND_W} ${BRAND_H}`}
-      fill="none"
-    >
-      <Rect width={16} height={5} rx={2} fill={colors.text} />
-      <Rect y={10} width={16} height={5} rx={2} fill={colors.text} />
-      <Rect width={5} height={24} rx={2} fill={colors.text} />
-      <Rect x={7} y={19} width={9} height={5} rx={2} fill={ACCENT} />
-    </Svg>
-  );
-}
 
 /**
  * The illustration block: one accent radial gradient (a halo that fades to
@@ -320,11 +295,6 @@ export default function OnboardingScreen({ onFinish }: OnboardingScreenProps) {
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
-      <View style={styles.brandBar}>
-        <BrandMark />
-        <Text style={styles.wordmark}>WallFlow</Text>
-      </View>
-
       <FlatList<GuidePage>
         ref={listRef}
         style={styles.pager}
@@ -392,22 +362,6 @@ export default function OnboardingScreen({ onFinish }: OnboardingScreenProps) {
 
 const styles = StyleSheet.create({
   root: { flex: 1, backgroundColor: colors.bg },
-
-  /* The brand header: the same 52pt rhythm as TopBar, so the guide shares the
-     app's header height even though it has no bar of its own. */
-  brandBar: {
-    height: 52,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 10,
-  },
-  wordmark: {
-    color: colors.text,
-    fontSize: 17,
-    fontWeight: '700',
-    letterSpacing: -0.2,
-  },
 
   pager: { flex: 1 },
   /** The pages stretch to the pager's full height (see the FlatList above). */
