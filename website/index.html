@@ -1,0 +1,289 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>WallFlow · 让壁纸自己换</title>
+<meta name="description" content="WallFlow 是一款离线优先的 Android 壁纸应用：自动换壁纸规则、专辑整理、位置记忆、实况图，以及陀螺仪驱动的动态壁纸。" />
+<meta name="theme-color" content="#0B0B0D" />
+<link rel="icon" href="assets/logo-circle.png" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+
+<header class="site-header" id="header">
+  <div class="wrap header-inner">
+    <a class="brand" href="#top" aria-label="WallFlow">
+      <img src="assets/logo-circle.png" alt="" width="34" height="34" />
+      <span>WallFlow</span>
+    </a>
+
+    <nav class="nav" id="nav">
+      <a href="#features" data-i18n="nav.features">功能</a>
+      <a href="#shot" data-i18n="nav.shots">截图</a>
+      <a href="#rules" data-i18n="nav.rules">规则</a>
+      <a href="#download" data-i18n="nav.download">下载</a>
+    </nav>
+
+    <div class="header-actions">
+      <a class="icon-link" href="https://github.com/reaiwaris/wallflow" target="_blank" rel="noopener" aria-label="GitHub" title="GitHub">
+        <span class="mi" style="--m:url(assets/icons/mingcute-github-2-fill.svg)"></span>
+      </a>
+      <a class="icon-link" href="https://gitee.com/warisablimit/wallflow" target="_blank" rel="noopener" aria-label="Gitee" title="Gitee">
+        <span class="text-ico">G</span>
+      </a>
+      <button class="lang-toggle" id="langToggle" type="button" aria-label="切换语言 / Switch language">
+        <span class="mi" style="--m:url(assets/icons/mingcute-translate-2-fill.svg)"></span>
+        <span id="langLabel">EN</span>
+      </button>
+      <a class="btn btn-small" id="topDownload" href="https://gitee.com/warisablimit/wallflow/releases/latest" target="_blank" rel="noopener">
+        <span class="mi" style="--m:url(assets/icons/mingcute-download-2-fill.svg)"></span>
+        <span data-i18n="nav.getApp">下载</span>
+      </a>
+    </div>
+  </div>
+</header>
+
+<main id="top">
+
+  <!-- HERO -->
+  <section class="hero">
+    <div class="glow glow-a"></div>
+    <div class="glow glow-b"></div>
+    <div class="wrap hero-inner">
+      <div class="hero-copy reveal">
+        <p class="eyebrow"><span class="dot"></span><span data-i18n="hero.eyebrow">Android · 完全离线 · 开源免费</span></p>
+        <h1 data-i18n="hero.title">让壁纸<br /><span class="accent">自己换。</span></h1>
+        <p class="lead" data-i18n="hero.lead">WallFlow 只做一件事：替你可靠地换壁纸。导入自己的照片，描述「什么时候该换」，剩下的交给它——锁屏、主屏，甚至随倾斜而变化。</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" id="heroDownload" href="https://gitee.com/warisablimit/wallflow/releases/latest" target="_blank" rel="noopener">
+            <span class="mi" style="--m:url(assets/icons/mingcute-download-2-fill.svg)"></span>
+            <span data-i18n="hero.download">下载 APK · v1.0.1</span>
+          </a>
+          <a class="btn btn-ghost" href="#features">
+            <span data-i18n="hero.more">看看功能</span>
+          </a>
+        </div>
+        <ul class="hero-points">
+          <li><span class="mi" style="--m:url(assets/icons/mingcute-check-fill.svg)"></span><span data-i18n="hero.p1">无需账号 · 不联网 · 无广告</span></li>
+          <li><span class="mi" style="--m:url(assets/icons/mingcute-check-fill.svg)"></span><span data-i18n="hero.p2">Android 8.0+</span></li>
+          <li><span class="mi" style="--m:url(assets/icons/mingcute-check-fill.svg)"></span><span data-i18n="hero.p3">内置 127 张默认壁纸</span></li>
+        </ul>
+      </div>
+
+      <div class="hero-device reveal" id="heroDevice">
+        <div class="phone">
+          <img src="assets/shots/home.jpg" alt="WallFlow 首页" loading="eager" />
+        </div>
+        <div class="float-card float-1">
+          <span class="mi" style="--m:url(assets/icons/mingcute-sparkles-fill.svg)"></span>
+          <div><strong data-i18n="hero.float1t">8 种触发方式</strong><small data-i18n="hero.float1s">间隔 / 时间 / 亮屏 / Wi-Fi…</small></div>
+        </div>
+        <div class="float-card float-2">
+          <span class="mi" style="--m:url(assets/icons/mingcute-lock-fill.svg)"></span>
+          <div><strong data-i18n="hero.float2t">位置记忆</strong><small data-i18n="hero.float2s">调好一次，一直有效</small></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- MARQUEE -->
+  <div class="marquee" aria-hidden="true">
+    <div class="marquee-track">
+      <span data-i18n="marquee.1">自动换壁纸</span><i>·</i>
+      <span data-i18n="marquee.2">锁屏 + 主屏</span><i>·</i>
+      <span data-i18n="marquee.3">位置记忆</span><i>·</i>
+      <span data-i18n="marquee.4">实况图</span><i>·</i>
+      <span data-i18n="marquee.5">陀螺仪动态壁纸</span><i>·</i>
+      <span data-i18n="marquee.6">WebDAV 同步</span><i>·</i>
+      <span data-i18n="marquee.1">自动换壁纸</span><i>·</i>
+      <span data-i18n="marquee.2">锁屏 + 主屏</span><i>·</i>
+      <span data-i18n="marquee.3">位置记忆</span><i>·</i>
+      <span data-i18n="marquee.4">实况图</span><i>·</i>
+      <span data-i18n="marquee.5">陀螺仪动态壁纸</span><i>·</i>
+      <span data-i18n="marquee.6">WebDAV 同步</span><i>·</i>
+    </div>
+  </div>
+
+  <!-- FEATURES -->
+  <section class="section" id="features">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow" data-i18n="features.eyebrow">核心能力</p>
+        <h2 data-i18n="features.title">不只是随手换一张</h2>
+        <p class="lead" data-i18n="features.lead">每个细节都为「真的能长期用下去」而设计。</p>
+      </div>
+
+      <div class="grid grid-3">
+        <article class="card reveal">
+          <span class="mi big" style="--m:url(assets/icons/mingcute-calendar-time-add-fill.svg)"></span>
+          <h3 data-i18n="f.automation.t">八种自动化触发</h3>
+          <p data-i18n="f.automation.d">间隔、每天、工作日、熄屏、Wi-Fi、电量、日出日落、陀螺仪壁纸。规则在重启、划掉后台、进程被杀后都能恢复。</p>
+        </article>
+        <article class="card reveal">
+          <span class="mi big" style="--m:url(assets/icons/mingcute-folder-fill.svg)"></span>
+          <h3 data-i18n="f.albums.t">专辑与全部照片</h3>
+          <p data-i18n="f.albums.d">导入原图画质，不压缩。按专辑整理，或进入「全部照片」多选、筛选、排序、删除、移入专辑。</p>
+        </article>
+        <article class="card reveal">
+          <span class="mi big" style="--m:url(assets/icons/mingcute-lock-fill.svg)"></span>
+          <h3 data-i18n="f.framing.t">位置记忆</h3>
+          <p data-i18n="f.framing.d">每张照片记住你调好的缩放与位移。以后无论手动、随机还是定时切换，都用你调整过的构图，而不是系统默认居中裁剪。</p>
+        </article>
+        <article class="card reveal">
+          <span class="mi big" style="--m:url(assets/icons/mingcute-live-photo-fill.svg)"></span>
+          <h3 data-i18n="f.live.t">实况图</h3>
+          <p data-i18n="f.live.d">支持运动照片（内嵌视频的 JPEG），在原预览框内循环播放，锁屏时钟与按钮保持可见；导出备份时视频一并保存。</p>
+        </article>
+        <article class="card reveal">
+          <span class="mi big" style="--m:url(assets/icons/mingcute-cellphone-fill.svg)"></span>
+          <h3 data-i18n="f.gyro.t">陀螺仪动态壁纸</h3>
+          <p data-i18n="f.gyro.d">最多 6 张照片随倾斜缓慢渐变溶解，由真正的系统动态壁纸服务以 60fps 绘制；应用内可用传感器实时预览。</p>
+        </article>
+        <article class="card reveal">
+          <span class="mi big" style="--m:url(assets/icons/mingcute-safe-shield-fill.svg)"></span>
+          <h3 data-i18n="f.privacy.t">离线优先 · 隐私</h3>
+          <p data-i18n="f.privacy.d">没有账号，没有埋点，不发起联网请求。唯一的联网功能是 WebDAV 同步——同步到你自己的服务器。</p>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- SCREENSHOTS -->
+  <section class="section section-alt" id="shot">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow" data-i18n="shots.eyebrow">界面</p>
+        <h2 data-i18n="shots.title">克制，但有细节</h2>
+        <p class="lead" data-i18n="shots.lead">暗色底、圆角卡片、克制的强调色。横向滑动查看各页面。</p>
+      </div>
+    </div>
+    <div class="shots-scroller" id="shots">
+      <figure class="shot reveal"><img src="assets/shots/home.jpg" alt="首页" loading="lazy" /><figcaption data-i18n="shot.home">首页</figcaption></figure>
+      <figure class="shot reveal"><img src="assets/shots/preview.jpg" alt="预览" loading="lazy" /><figcaption data-i18n="shot.preview">预览与构图</figcaption></figure>
+      <figure class="shot reveal"><img src="assets/shots/pools.jpg" alt="专辑" loading="lazy" /><figcaption data-i18n="shot.pools">专辑</figcaption></figure>
+      <figure class="shot reveal"><img src="assets/shots/album.jpg" alt="专辑详情" loading="lazy" /><figcaption data-i18n="shot.album">专辑详情</figcaption></figure>
+      <figure class="shot reveal"><img src="assets/shots/rules.jpg" alt="规则" loading="lazy" /><figcaption data-i18n="shot.rules">规则中心</figcaption></figure>
+      <figure class="shot reveal"><img src="assets/shots/editor.jpg" alt="创建规则" loading="lazy" /><figcaption data-i18n="shot.editor">创建规则</figcaption></figure>
+      <figure class="shot reveal"><img src="assets/shots/settings.jpg" alt="设置" loading="lazy" /><figcaption data-i18n="shot.settings">设置</figcaption></figure>
+    </div>
+  </section>
+
+  <!-- RULES -->
+  <section class="section" id="rules">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow" data-i18n="rules.eyebrow">自动化</p>
+        <h2 data-i18n="rules.title">八种触发方式</h2>
+        <p class="lead" data-i18n="rules.lead">所有触发共用同一个执行入口：去重、按槽位触发、成功才推进游标。</p>
+      </div>
+      <div class="rules-list reveal">
+        <div class="rule-row">
+          <span class="mi" style="--m:url(assets/icons/mingcute-history-anticlockwise-fill.svg)"></span>
+          <div><strong data-i18n="r.interval.t">间隔切换</strong><small data-i18n="r.interval.d">每 N 分钟或 N 小时换一张</small></div>
+        </div>
+        <div class="rule-row">
+          <span class="mi" style="--m:url(assets/icons/mingcute-calendar-time-add-fill.svg)"></span>
+          <div><strong data-i18n="r.daily.t">每天 / 工作日</strong><small data-i18n="r.daily.d">每天或指定星期在某个时刻切换</small></div>
+        </div>
+        <div class="rule-row">
+          <span class="mi" style="--m:url(assets/icons/mingcute-cellphone-fill.svg)"></span>
+          <div><strong data-i18n="r.screen.t">每次亮屏</strong><small data-i18n="r.screen.d">熄屏时静默换好，点亮即可看到新图</small></div>
+        </div>
+        <div class="rule-row">
+          <span class="mi" style="--m:url(assets/icons/mingcute-wifi-fill.svg)"></span>
+          <div><strong data-i18n="r.wifi.t">Wi-Fi</strong><small data-i18n="r.wifi.d">连接指定网络时切换</small></div>
+        </div>
+        <div class="rule-row">
+          <span class="mi" style="--m:url(assets/icons/mingcute-sun-fill.svg)"></span>
+          <div><strong data-i18n="r.sun.t">日出 / 日落</strong><small data-i18n="r.sun.d">按经纬度在日出或日落时切换</small></div>
+        </div>
+        <div class="rule-row">
+          <span class="mi" style="--m:url(assets/icons/mingcute-sparkles-fill.svg)"></span>
+          <div><strong data-i18n="r.gyro.t">陀螺仪壁纸</strong><small data-i18n="r.gyro.d">随倾斜在最多 6 张照片间渐变切换</small></div>
+        </div>
+      </div>
+      <div class="note-card reveal">
+        <span class="mi" style="--m:url(assets/icons/mingcute-shuffle-2-fill.svg)"></span>
+        <p data-i18n="rules.note">锁屏与主屏各自维护图片列表；顺序模式下第 n 张锁屏配第 n 张主屏，配对由你决定。播放模式支持顺序、随机、洗牌。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- DOWNLOAD -->
+  <section class="section section-alt" id="download">
+    <div class="wrap">
+      <div class="section-head reveal">
+        <p class="eyebrow" data-i18n="dl.eyebrow">安装</p>
+        <h2 data-i18n="dl.title">下载 WallFlow</h2>
+        <p class="lead" data-i18n="dl.lead">支持 Android 8.0 及以上。安装后建议在权限页开启「忽略电池优化」与「精准闹钟」，后台切换更稳定。</p>
+      </div>
+
+      <div class="dl-grid">
+        <a class="dl-card reveal" id="dlZh" href="https://gitee.com/warisablimit/wallflow/releases/latest" target="_blank" rel="noopener">
+          <span class="dl-tag">Gitee · 国内</span>
+          <strong>WallFlow v1.0.1</strong>
+          <span class="mi" style="--m:url(assets/icons/mingcute-download-2-fill.svg)"></span>
+        </a>
+        <a class="dl-card reveal" id="dlEn" href="https://github.com/reaiwaris/wallflow/releases/latest" target="_blank" rel="noopener">
+          <span class="dl-tag">GitHub · 国际</span>
+          <strong>WallFlow v1.0.1</strong>
+          <span class="mi" style="--m:url(assets/icons/mingcute-download-2-fill.svg)"></span>
+        </a>
+      </div>
+      <p class="dl-hint" data-i18n="dl.hint">下方按钮会按当前语言自动选择：中文走 Gitee，English 走 GitHub。</p>
+      <div class="cta-row center">
+        <a class="btn btn-primary" id="mainDownload" href="https://gitee.com/warisablimit/wallflow/releases/latest" target="_blank" rel="noopener">
+          <span class="mi" style="--m:url(assets/icons/mingcute-download-2-fill.svg)"></span>
+          <span data-i18n="dl.download">下载 APK</span>
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <!-- ABOUT -->
+  <section class="section" id="about">
+    <div class="wrap about-grid">
+      <div class="about-card reveal">
+        <img src="assets/logo.png" alt="WallFlow" width="72" height="72" />
+        <h2 data-i18n="about.title">WallFlow</h2>
+        <p data-i18n="about.d">一款完全离线的 Android 壁纸应用，用 React Native 与 Kotlin 写成。没有账号，没有广告，没有跟踪。</p>
+        <p class="about-mail"><a href="mailto:waris.ablimit@qq.com">waris.ablimit@qq.com</a></p>
+      </div>
+      <div class="about-links reveal">
+        <a href="https://github.com/reaiwaris/wallflow" target="_blank" rel="noopener">
+          <span class="mi" style="--m:url(assets/icons/mingcute-github-2-fill.svg)"></span>
+          <div><strong>GitHub</strong><small>reaiwaris/wallflow</small></div>
+        </a>
+        <a href="https://gitee.com/warisablimit/wallflow" target="_blank" rel="noopener">
+          <span class="text-ico">G</span>
+          <div><strong>Gitee</strong><small>warisablimit/wallflow</small></div>
+        </a>
+        <a href="mailto:waris.ablimit@qq.com">
+          <span class="mi" style="--m:url(assets/icons/mingcute-mailbox-fill.svg)"></span>
+          <div><strong data-i18n="about.contact">联系作者</strong><small>waris.ablimit@qq.com</small></div>
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <div class="footer-brand">
+        <img src="assets/logo-circle.png" alt="" width="28" height="28" />
+        <span>WallFlow</span>
+      </div>
+      <p data-i18n="footer.note">专有软件，保留所有权利。演示包内置壁纸仅用于本地测试。</p>
+      <div class="footer-links">
+        <a href="https://github.com/reaiwaris/wallflow" target="_blank" rel="noopener">GitHub</a>
+        <a href="https://gitee.com/warisablimit/wallflow" target="_blank" rel="noopener">Gitee</a>
+        <a href="mailto:waris.ablimit@qq.com">waris.ablimit@qq.com</a>
+      </div>
+    </div>
+  </footer>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>
