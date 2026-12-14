@@ -182,5 +182,6 @@ placeholders for local testing only — do not redistribute them.
 ## Links
 
 - [中文 README](README.zh-CN.md)
+- [Website](https://reaiwaris.github.io/wallflow/)
 - [Releases](https://github.com/reaiwaris/wallflow/releases)
 - [Gitee mirror](https://gitee.com/reaiwaris/wallflow)

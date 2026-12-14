@@ -159,5 +159,6 @@ release 包内置 127 张默认壁纸（缩放到 720px），这也是 APK 有 8
 ## 相关链接
 
 - [English README](README.md)
+- [官网](https://reaiwaris.github.io/wallflow/)
 - [Releases](https://github.com/reaiwaris/wallflow/releases)
 - [Gitee 镜像](https://gitee.com/reaiwaris/wallflow)
