@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The live wallpaper's declaration, read by the system's wallpaper picker.
+  `android:description` is required; it reuses the app name because this build
+  ships a single `strings.xml` and no extra string resource may be added here.
+  `android:thumbnail` is the preview tile the picker shows before the wallpaper
+  is started (the launcher icon is the only bundled artwork).
+-->
+<wallpaper xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/app_name"
+    android:thumbnail="@mipmap/ic_launcher" />

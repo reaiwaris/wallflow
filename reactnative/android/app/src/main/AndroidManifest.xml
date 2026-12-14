@@ -1,0 +1,263 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Network state. Not a runtime grant: it is what lets a caller answer "is
+         a network up right now" through ConnectivityManager rather than
+         inferring it from a failed request. Declared with INTERNET so the Wi-Fi
+         rules and the wallpaper downloads can consult it. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.SET_WALLPAPER" />
+    <uses-permission android:name="android.permission.SET_WALLPAPER_HINTS" />
+    <!-- "Is WallFlow's live wallpaper the selected one?" is answered by
+         WallpaperManager.getWallpaperInfo(). Android 14+ gates that call behind
+         QUERY_WALLPAPER, so without this permission the answer is always null on
+         newer devices and the app cannot tell 已启用 from 尚未启用. -->
+    <uses-permission android:name="android.permission.QUERY_WALLPAPER" />
+    <!-- Exporting wallpapers into the public Pictures/WallFlow folder on
+         API 24-28, where the MediaStore Pictures path used on API 29+ does not
+         exist yet. Scoped storage needs no permission on 29+. -->
+    <uses-permission
+      android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+      android:maxSdkVersion="28" />
+    <!-- 相册读取 row. The import flow goes through the system photo picker,
+         which hands out its own uris and needs no grant, but the declarations
+         are what make the runtime row real: API 33+ asks per media type
+         (READ_MEDIA_IMAGES) and API 23-32 asks READ_EXTERNAL_STORAGE, so both
+         names are declared. maxSdkVersion pins the legacy name to the releases
+         that still have it — from API 33 on it is ignored by the platform.
+         READ_MEDIA_VISUAL_USER_SELECTED is the API 34+ "selected photos only"
+         answer to that same dialog: declaring it is what makes the choice
+         persist across launches, and what lets the row read it back as 已授权
+         instead of asking every time. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission
+      android:name="android.permission.READ_EXTERNAL_STORAGE"
+      android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <!-- 通知(可选) on the Permissions screen. The foreground service posts its own
+         low-importance status line with or without this grant — the schedule
+         keeps ticking either way — but on API 33+ a runtime request can only be
+         satisfied when the permission is declared: an undeclared request is
+         denied without a dialog, which would pin the row to 去设置 forever. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- The rule engine is driven by a foreground service: it owns a 15 s tick
+         that applies due rules while the app is backgrounded or swiped away, so
+         the wallpaper schedule does not depend on AlarmManager (which OEMs such
+         as ColorOS throttle). -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Completes the foreground-service grant set: every type a service may
+         declare needs its own permission on API 34+. The shipped service below
+         is declared `specialUse` only — dataSync carries a run-time limit on
+         Android 15+ that an indefinite 15 s scheduler cannot live with — but the
+         grant is declared so a build that splits the sync work into its own
+         service does not hit a SecurityException. -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <!-- RTC_WAKEUP alarms wake the device; this also lets the service hold the
+         process while a wallpaper write is in flight. -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- 忽略电池优化 row: declaring it is what puts WallFlow on the exemption
+         list in Settings → Battery optimisation, and it is a prerequisite for the
+         ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS dialog. The row opens
+         IGNORE_BATTERY_OPTIMIZATION_SETTINGS instead, because
+         `Linking.sendIntent` carries an action but no package data, which the
+         ACTION_REQUEST_... variant needs. -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Exact wallpaper alarms. On API 33+ the grant is user-controlled: when
+         `canScheduleExactAlarms()` is false the scheduler falls back to
+         setAndAllowWhileIdle plus a 15 s backstop alarm.
+         SCHEDULE_EXACT_ALARM carries no maxSdkVersion so the grant can still be
+         requested on every API 31+ release; USE_EXACT_ALARM is the
+         auto-granted form used by clock / calendar style apps, declared so a
+         rule fires on its exact minute even before the user visits the
+         "Alarms & reminders" screen (WallpaperModule.openExactAlarmSettings).
+         The same grant lets the 1 s task-removal restart alarm start the
+         foreground service again after the process was killed. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- `wifi` rules: the service tick reads the connected SSID. Reading it via
+         WifiManager.connectionInfo also needs ACCESS_FINE_LOCATION on API 27+,
+         and some OEM builds additionally require location to be switched on;
+         when the grant is missing the engine logs the exact reason and the
+         self-check report says why the rule cannot run. ACCESS_COARSE_LOCATION
+         is declared alongside it because the pair is what the 定位(Wi-Fi 名称)
+         row requests — Android 12+ shows one dialog for precise plus
+         approximate, and a request for FINE alone would be answered with the
+         approximate grant only. -->
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+
+    <!-- vivo-style 光栅 (gyroscope parallax) wallpaper.
+
+         The parallax shift is driven by the gyroscope, with the accelerometer as
+         the fallback, so neither sensor may gate installation: a device without a
+         gyroscope still gets the wallpaper (the accelerometer drives it, or it
+         stays centred on the first image).
+         No runtime permission is needed to read either sensor at the engine's
+         SENSOR_DELAY_GAME rate (~50 Hz). HIGH_SAMPLING_RATE_SENSORS is a normal,
+         auto-granted permission that only becomes relevant above 200 Hz; it is
+         declared so an OEM build that maps GAME to a faster rate cannot silently
+         cap the feed the wallpaper redraws from. -->
+    <uses-feature
+      android:name="android.software.live_wallpaper"
+      android:required="false" />
+    <uses-feature
+      android:name="android.hardware.sensor.gyroscope"
+      android:required="false" />
+    <uses-feature
+      android:name="android.hardware.sensor.accelerometer"
+      android:required="false" />
+    <uses-permission android:name="android.permission.HIGH_SAMPLING_RATE_SENSORS" />
+
+    <!-- 蓝牙 row: whether a head unit or a set of earbuds is connected is a rule
+         condition. API 31+ gates every Bluetooth call behind the runtime
+         BLUETOOTH_CONNECT grant, so that one carries no maxSdkVersion; before
+         API 31 the legacy pair was the install-time equivalent, hence their
+         maxSdkVersion="30" (on newer releases they are ignored). -->
+    <uses-permission
+      android:name="android.permission.BLUETOOTH"
+      android:maxSdkVersion="30" />
+    <uses-permission
+      android:name="android.permission.BLUETOOTH_ADMIN"
+      android:maxSdkVersion="30" />
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+    <application
+      android:name=".MainApplication"
+      android:label="@string/app_name"
+      android:icon="@mipmap/ic_launcher"
+      android:roundIcon="@mipmap/ic_launcher_round"
+      android:allowBackup="false"
+      android:theme="@style/AppTheme"
+      android:usesCleartextTraffic="${usesCleartextTraffic}"
+      android:supportsRtl="true">
+      <activity
+        android:name=".MainActivity"
+        android:label="@string/app_name"
+        android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode"
+        android:launchMode="singleTask"
+        android:windowSoftInputMode="adjustResize"
+        android:exported="true">
+        <intent-filter>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent-filter>
+      </activity>
+
+      <!-- The schedule owner. While at least one rule is persisted this service
+           runs in the foreground and its Handler ticks every 15 s, reading the
+           persisted rules and applying every due one through RuleRunner. That
+           is what keeps the wallpaper switching while the app is backgrounded or
+           swiped away.
+
+           `stopWithTask="false"` + START_STICKY + the onTaskRemoved restart mean
+           a swipe-away does not end the schedule; AlarmManager stays as the
+           backup that restarts the service (and its catch-up tick) if the process
+           is killed. -->
+      <service
+        android:name=".WallflowService"
+        android:enabled="true"
+        android:exported="false"
+        android:stopWithTask="false"
+        android:foregroundServiceType="specialUse">
+        <property
+          android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+          android:value="Scheduled wallpaper rules must keep firing while the app is not in the foreground." />
+      </service>
+
+      <!-- The moving wallpaper. A video wallpaper can only be produced by a
+           `WallpaperService` the system binds to and from which it takes a
+           Surface — `WallpaperManager.setBitmap` is always a still image. The
+           system binds with BIND_WALLPAPER, so the service is exported and
+           gated by that permission; the meta-data points at the picker
+           declaration in `res/xml/live_wallpaper.xml`.
+           `WallpaperModule.openLiveWallpaperPicker` opens the system screen
+           that lets the user select this component. -->
+      <service
+        android:name=".WallflowLiveWallpaperService"
+        android:exported="true"
+        android:label="@string/app_name"
+        android:permission="android.permission.BIND_WALLPAPER">
+        <intent-filter>
+          <action android:name="android.service.wallpaper.WallpaperService" />
+        </intent-filter>
+        <meta-data
+          android:name="android.service.wallpaper"
+          android:resource="@xml/live_wallpaper" />
+      </service>
+
+      <!-- The vivo-style 光栅 lock-screen wallpaper. The engine paints up to six
+           stacked layers and shifts each one by its own depth from the
+           gyroscope (accelerometer fallback), clamped to 48dp, redrawing only
+           while the wallpaper is visible.
+
+           Same public route as any live wallpaper: the app cannot bind this
+           service itself, `WallpaperModule.openParallaxPicker` opens the system
+           preview and the user confirms. Android then applies the selected live
+           wallpaper to both the home and the lock screen — the UI explains that,
+           because it is the one thing the app cannot change. `BIND_WALLPAPER`
+           is held by the system, so exporting the service is safe. -->
+      <service
+        android:name=".ParallaxWallpaperService"
+        android:enabled="true"
+        android:exported="true"
+        android:label="@string/app_name"
+        android:permission="android.permission.BIND_WALLPAPER">
+        <intent-filter>
+          <action android:name="android.service.wallpaper.WallpaperService" />
+        </intent-filter>
+        <meta-data
+          android:name="android.service.wallpaper"
+          android:resource="@xml/live_wallpaper" />
+      </service>
+
+      <!-- The AlarmManager backup. It fires a rule occurrence and, in the same
+           broadcast, starts WallflowService again so the 15 s schedule loop
+           resumes even after the process was killed. -->
+      <receiver
+        android:name=".RuleAlarmReceiver"
+        android:enabled="true"
+        android:exported="false" />
+
+      <!-- "每次亮屏切换" / 解锁 rules: applies the next wallpaper of every active
+           `screen` / `unlock` rule natively, without the JS runtime.
+
+           `screen` rules fire on ACTION_SCREEN_OFF only — the write happens
+           while the display is off, so the user sees the new image on the next
+           unlock and merely opening the app never rotates anything. The static
+           declaration covers a killed process; WallflowService additionally
+           registers SCREEN_OFF dynamically because modern Android does not
+           reliably deliver it to a manifest receiver.
+
+           USER_PRESENT is likewise delivered to this static declaration even
+           when the app was killed; it is the only trigger of an `unlock` rule.
+           ACTION_SCREEN_ON is deliberately absent: no trigger uses it. -->
+      <receiver
+        android:name=".ScreenOnReceiver"
+        android:enabled="true"
+        android:exported="false">
+        <intent-filter>
+            <action android:name="android.intent.action.SCREEN_OFF" />
+            <action android:name="android.intent.action.USER_PRESENT" />
+        </intent-filter>
+      </receiver>
+
+      <!-- AlarmManager drops every alarm on reboot / app update. The receiver
+           re-arms them and starts the service so the 15 s schedule loop resumes
+           without the user opening the app. -->
+      <receiver
+        android:name=".BootReceiver"
+        android:enabled="true"
+        android:exported="false">
+        <intent-filter>
+            <action android:name="android.intent.action.BOOT_COMPLETED" />
+            <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+        </intent-filter>
+      </receiver>
+    </application>
+</manifest>
