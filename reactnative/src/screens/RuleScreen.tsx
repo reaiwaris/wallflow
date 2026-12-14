@@ -1613,13 +1613,9 @@ export default function RuleScreen() {
     setApplyingParallax(true);
     setParallaxStatus(null);
     try {
-      // 1. Always write the still first: the wallpaper visibly changes even on
-      //    an OS that refuses to bind a live wallpaper from an app.
-      let fallback = await applyWallpaperDetailed(uris[0], 'both');
-      if (!fallback.ok) fallback = await applyWallpaperDetailed(uris[0], 'lock');
-      if (!fallback.ok) fallback = await applyWallpaperDetailed(uris[0], 'home');
-
-      // 2. Store the layers and try the direct live-wallpaper bind.
+      // 1. Store the layers and try the direct live-wallpaper bind first —
+      //    binding a live wallpaper is only reliable BEFORE a static bitmap
+      //    overwrites the manager, so the static write must stay a fallback.
       const result = await setParallaxWallpaper(uris);
 
       if (result.ok && !result.needsPick) {
@@ -1629,8 +1625,12 @@ export default function RuleScreen() {
         return;
       }
 
-      // 3. Direct bind refused / unavailable: the still is already on screen,
-      //    so report that instead of a bare failure. No system picker is opened.
+      // 2. Direct bind refused / unavailable: write the first photo as a still
+      //    lock + home wallpaper so the user sees a change at once.
+      let fallback = await applyWallpaperDetailed(uris[0], 'both');
+      if (!fallback.ok) fallback = await applyWallpaperDetailed(uris[0], 'lock');
+      if (!fallback.ok) fallback = await applyWallpaperDetailed(uris[0], 'home');
+
       if (!fallback.ok) {
         setParallaxStatus('parallax.statusFailed');
         return;
