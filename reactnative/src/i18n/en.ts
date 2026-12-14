@@ -787,7 +787,7 @@ export const en: Dictionary = {
       premium: 'Pro features',
       cache: 'Clean cache',
       about: 'About WallFlow',
-      update: 'Check for updates',
+      update: 'Update available',
     },
     sync: {
       server: 'Server URL',
@@ -992,6 +992,14 @@ export const en: Dictionary = {
       currentVersion: 'Current version',
       check: 'Check for updates',
       latest: 'Up to date ({version})',
+      checking: 'Checking for updates…',
+      error: 'Network unavailable, try again later',
+      upToDate: 'Up to date · {version}',
+      available: 'Update available · {version}',
+      updateNow: 'Update now',
+      later: 'Later',
+      noNotes: 'This release has no notes.',
+      openFailed: 'Could not open the download link. Try again later.',
     },
     feedback: {
       content: 'Feedback',

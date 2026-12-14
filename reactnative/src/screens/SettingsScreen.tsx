@@ -112,10 +112,10 @@
  *     and rises 6px; the chevron turns 180° on the same clock. Opening another
  *     row closes the open one first — the panels are an accordion.
  *   • Panels that need real input keep the bottom sheet (云同步 / 自动化 /
- *     备份与恢复 / 许可证 / 清理缓存 / 检查更新, plus 关于), with the
- *     reference chrome and their actual controls, writing through
- *     `store.setSettings` (and `patchExtraSettings` for the one field that type
- *     does not declare yet):
+ *     备份与恢复 / 许可证 / 清理缓存, plus 关于); 检查更新 only opens a sheet
+ *     when a newer release is found. They keep the reference chrome and their
+ *     actual controls, writing through `store.setSettings` (and
+ *     `patchExtraSettings` for the one field that type does not declare yet):
  *
  *   云同步      URL + user + password fields, 自动同步 switch, 立即上传 / 立即下载
  *   自动化      后台常驻 switch, 唤醒精度 pill, 精确闹钟权限 + 去授权
@@ -127,7 +127,8 @@
  *               and 激活. Activation is the offline checksum in
  *               src/services/licence.ts — never a network call.
  *   清理缓存    壁纸 / 未引用 counts + 清理未引用壁纸 button
- *   检查更新     current version + 检查更新 button (已是最新 (0.1.0))
+ *   检查更新     checks Gitee (zh) / GitHub (en) from the row itself: 检测中 /
+ *               网络不可用 / 已是最新版本, or the notes sheet with 立即更新 / 稍后
  *   关于        version and the three library counts
  *
  * Inline panels reuse the two body components of the same name (LanguageBody,
@@ -336,6 +337,11 @@ import {
   type ActivationError,
 } from '../services/licence';
 import {
+  CURRENT_APP_VERSION,
+  checkForUpdate,
+  type UpdateResult,
+} from '../services/update';
+import {
   useLanguage,
   useT,
   type Language,
@@ -345,7 +351,8 @@ import type { LegalDocId } from '../content/legal';
 import type { RootStackParamList } from '../../App';
 
 const APP_NAME = 'wallflow'; // i18n "app.name"
-const APP_VERSION = '0.1.0'; // appInfo.version in src/state.js:1145
+/** package.json is the one version source; About / the card / updates share it. */
+const APP_VERSION = CURRENT_APP_VERSION;
 const GUTTER = space.gutter; // 17 (--gutter)
 
 const ROW_H = 58; // .list-row min-height
@@ -884,13 +891,12 @@ const GROUPS: readonly {
   {
     key: 'support',
     rows: [
-      // the WebView only toasts `settings.updateLatest` for this row; the sheet
-      // carries the same line as its 检查更新 result
+      // A check runs directly from the row; its state (检测中 / 已是最新 /
+      // 网络不可用 / 发现新版本) is carried by SettingsList's live updateStatus.
       {
         key: 'update',
         labelKey: 'settings.rows.update',
         icon: 'refresh',
-        valueKey: 'settings.values.latest',
       },
     ],
   },
@@ -946,7 +952,7 @@ type SheetState =
   | { kind: 'license' }
   | { kind: 'cache' }
   | { kind: 'about' }
-  | { kind: 'update' };
+  | { kind: 'update'; release: UpdateResult };
 
 /** Module constants so re-opening a sheet is the same identity every time. */
 const SYNC_SHEET: SheetState = { kind: 'sync' };
@@ -955,7 +961,6 @@ const BACKUP_SHEET: SheetState = { kind: 'backup' };
 const LICENSE_SHEET: SheetState = { kind: 'license' };
 const CACHE_SHEET: SheetState = { kind: 'cache' };
 const ABOUT_SHEET: SheetState = { kind: 'about' };
-const UPDATE_SHEET: SheetState = { kind: 'update' };
 
 /** The one title line of a sheet; nothing inside the body repeats it. */
 const SHEET_TITLE_KEYS: Record<SheetState['kind'], string> = {
@@ -2712,34 +2717,63 @@ const AboutBody = memo(function AboutBody() {
 });
 
 /**
- * 检查更新 — the WebView shows settings.updateLatest as a toast; this sheet is
- * that line, with the version it already knows. There is no updater in the RN
- * build, so the answer is always the shipped version (0.1.0).
+ * 检查更新 — shown only after a check found a newer release. The host's
+ * ScrollView makes the plain-text release notes scrollable when they are long;
+ * 立即更新 hands the first `.apk` asset URL to the system browser / downloader,
+ * 稍后 (and the sheet's X / scrim / back) simply dismisses the panel.
  */
-const UpdateBody = memo(function UpdateBody() {
+type UpdateBodyProps = {
+  release: UpdateResult;
+  /** The host's close motion; 稍后 ends the same way the X does. */
+  onClose: () => void;
+};
+
+const UpdateBody = memo(function UpdateBody({
+  release,
+  onClose,
+}: UpdateBodyProps) {
   const t = useT();
   const accent = useAccentColor();
-  const [checked, setChecked] = useState(false);
+  const [openFailed, setOpenFailed] = useState(false);
+  const notes = release.notes.trim();
 
-  const checkForUpdate = useCallback(() => setChecked(true), []);
+  const handleUpdate = useCallback(() => {
+    if (!release.url) {
+      setOpenFailed(true);
+      return;
+    }
+    setOpenFailed(false);
+    // The system browser / downloader owns the APK; a rejected open (no
+    // handler installed) surfaces here instead of escaping the press handler.
+    Linking.openURL(release.url).catch(() => setOpenFailed(true));
+  }, [release.url]);
 
   return (
     <>
-      <SheetRow
-        label={t('settings.update.currentVersion')}
-        control={<SheetValue>{APP_VERSION}</SheetValue>}
-      />
+      <Text style={styles.updateVersion}>
+        {t('settings.update.available', { version: release.latest })}
+      </Text>
+      <Text style={styles.updateNotes} selectable>
+        {notes || t('settings.update.noNotes')}
+      </Text>
       <View style={styles.actionsBlock}>
         <View style={styles.actionsRow}>
           <SheetAction
-            label={t('settings.update.check')}
+            label={t('settings.update.updateNow')}
             accent={accent}
-            onPress={checkForUpdate}
+            onPress={handleUpdate}
+            disabled={!release.url}
+          />
+          <SheetAction
+            label={t('settings.update.later')}
+            tone="secondary"
+            accent={accent}
+            onPress={onClose}
           />
         </View>
-        {checked ? (
+        {openFailed ? (
           <Text style={styles.actionNote}>
-            {t('settings.values.latest', { version: APP_VERSION })}
+            {t('settings.update.openFailed')}
           </Text>
         ) : null}
       </View>
@@ -2749,9 +2783,11 @@ const UpdateBody = memo(function UpdateBody() {
 
 type SheetBodyProps = {
   sheet: SheetState;
+  /** The host's close request; only the update-available panel uses it. */
+  onClose: () => void;
 };
 
-const SheetBody = memo(function SheetBody({ sheet }: SheetBodyProps) {
+const SheetBody = memo(function SheetBody({ sheet, onClose }: SheetBodyProps) {
   // Lazy by construction: the switch builds only the open panel's element, so
   // the other bodies are never mounted, never run their hooks and never
   // subscribe to the store until their row opens them.
@@ -2769,7 +2805,7 @@ const SheetBody = memo(function SheetBody({ sheet }: SheetBodyProps) {
     case 'about':
       return <AboutBody />;
     case 'update':
-      return <UpdateBody />;
+      return <UpdateBody release={sheet.release} onClose={onClose} />;
   }
 });
 
@@ -3023,8 +3059,8 @@ const SheetHost = memo(function SheetHost({
 
   /** Memoised on the panel: neither the rise nor a scrim fade re-renders it. */
   const body = useMemo(
-    () => (content ? <SheetBody sheet={content} /> : null),
-    [content],
+    () => (content ? <SheetBody sheet={content} onClose={requestClose} /> : null),
+    [content, requestClose],
   );
 
   /** .sheet__body: 20 on every edge; the safe area keeps the bottom honest. */
@@ -3143,6 +3179,11 @@ type SettingsListProps = {
   onOpenAbout: () => void;
   /** Coach target for the 备份与恢复 row (see SettingsScreen). */
   backupRowRef?: CoachViewRef;
+  /**
+   * 检查更新's live state, already translated by the screen: 检测中, 已是最新,
+   * 网络不可用, 发现新版本. Empty / undefined renders a blank row value.
+   */
+  updateStatus?: string;
 };
 
 /**
@@ -3163,6 +3204,7 @@ const SettingsList = memo(function SettingsList({
   onPressRow,
   onOpenAbout,
   backupRowRef,
+  updateStatus,
 }: SettingsListProps) {
   const insets = useSafeAreaInsets();
   /**
@@ -3214,6 +3256,8 @@ const SettingsList = memo(function SettingsList({
         ? t('settings.values.licenseActive')
         : t('settings.values.licenseInactive'),
       cache: t('settings.values.wallpaperCount', { count: wallpaperCount }),
+      // 检查更新: the screen resolves its async state to this one line
+      update: updateStatus ?? '',
       // 关于: version + the three counts, one line (the About sheet expands them)
       about: t('settings.values.aboutLine', {
         version: APP_VERSION,
@@ -3242,6 +3286,7 @@ const SettingsList = memo(function SettingsList({
     syncEnabled,
     syncUrl,
     t,
+    updateStatus,
     wallpaperCount,
   ]);
 
@@ -3298,18 +3343,101 @@ const SettingsList = memo(function SettingsList({
 /* Screen                                                                     */
 /* -------------------------------------------------------------------------- */
 
+/** 检查更新's state machine: the row value is the only place it is shown. */
+type UpdateCheckState =
+  | { status: 'idle' }
+  | { status: 'checking' }
+  | { status: 'error' }
+  | { status: 'latest'; version: string }
+  | { status: 'available'; version: string };
+
 export default function SettingsScreen() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const t = useT();
+  const language = useLanguage();
 
   const [sheet, setSheet] = useState<SheetState | null>(null);
+  const [updateState, setUpdateState] = useState<UpdateCheckState>({
+    status: 'idle',
+  });
+
+  /** One request at a time; the row's own tap haptic is the press feedback. */
+  const updateBusyRef = useRef(false);
+  /** Never set state after the screen leaves the tree mid-request. */
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  /**
+   * The one update check. The language picks the mirror (zh → Gitee,
+   * en → GitHub); the service never throws, so every path ends in either the
+   * inline 已是最新 / 网络不可用 line or the release-notes sheet.
+   */
+  const runUpdateCheck = useCallback(async () => {
+    if (updateBusyRef.current) return;
+    updateBusyRef.current = true;
+    setUpdateState({ status: 'checking' });
+    try {
+      const result = await checkForUpdate(language);
+      if (!mountedRef.current) return;
+      if (result.error) {
+        warnHaptic();
+        setUpdateState({ status: 'error' });
+        return;
+      }
+      if (result.available) {
+        setUpdateState({ status: 'available', version: result.latest });
+        setSheet({ kind: 'update', release: result });
+        return;
+      }
+      successHaptic();
+      setUpdateState({
+        status: 'latest',
+        version: result.current || APP_VERSION,
+      });
+    } catch {
+      if (!mountedRef.current) return;
+      warnHaptic();
+      setUpdateState({ status: 'error' });
+    } finally {
+      updateBusyRef.current = false;
+    }
+  }, [language]);
+
+  /** The row's right-hand value; idle stays blank until a check runs. */
+  let updateStatus: string | undefined;
+  switch (updateState.status) {
+    case 'checking':
+      updateStatus = t('settings.update.checking');
+      break;
+    case 'error':
+      updateStatus = t('settings.update.error');
+      break;
+    case 'latest':
+      updateStatus = t('settings.update.upToDate', {
+        version: updateState.version,
+      });
+      break;
+    case 'available':
+      updateStatus = t('settings.update.available', {
+        version: updateState.version,
+      });
+      break;
+    default:
+      break;
+  }
 
   /**
    * The screen's ONE row handler — every plain row hands over its id and nothing
    * else, so the callback identity never follows a row's displayed value. Rows
    * with a `legal` destination push the Legal page (the WebView's #/legal/<id>);
    * 权限配置 / 自动化自检 push their screens; every other row opens its sheet.
+   * 检查更新 is the exception: it runs its own network check in place.
    * The two `inline` rows never reach this handler: ExpandableRow toggles its
    * own panel instead of pressing through.
    */
@@ -3337,7 +3465,8 @@ export default function SettingsScreen() {
           setSheet(CACHE_SHEET);
           return;
         case 'update':
-          setSheet(UPDATE_SHEET);
+          // The release sheet opens only when a newer version was found.
+          runUpdateCheck();
           return;
         case 'about':
           // 关于 row: same settings.about sheet the card's info plate opens
@@ -3355,7 +3484,7 @@ export default function SettingsScreen() {
           return;
       }
     },
-    [navigation],
+    [navigation, runUpdateCheck],
   );
 
   const openAbout = useCallback(() => setSheet(ABOUT_SHEET), []);
@@ -3412,6 +3541,7 @@ export default function SettingsScreen() {
         onPressRow={openRow}
         onOpenAbout={openAbout}
         backupRowRef={backupRowRef}
+        updateStatus={updateStatus}
       />
 
       <SheetHost sheet={sheet} onClose={closeSheet} />
@@ -3749,6 +3879,24 @@ const styles = StyleSheet.create({
     fontSize: 13,
     lineHeight: 18,
     textAlign: 'center',
+  },
+
+  // ------------------------------------------------------------ update sheet
+  /** 发现新版本 x.y.z — the headed line above the release notes. */
+  updateVersion: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: '700',
+    letterSpacing: -0.2,
+    lineHeight: 22,
+    paddingBottom: 10,
+  },
+  /** Release notes: plain text, wrapped, the host ScrollView does the scrolling. */
+  updateNotes: {
+    color: colors.text2,
+    fontSize: 14,
+    lineHeight: 21,
+    paddingBottom: 4,
   },
 
   /** A paragraph block in a sheet body (the 确认恢复 step, the licence note). */

@@ -784,7 +784,7 @@ export const zh = {
       premium: 'Pro 功能',
       cache: '清理缓存',
       about: '关于 WallFlow',
-      update: '检查更新',
+      update: '发现新版本',
     },
     sync: {
       server: '服务器地址',
@@ -979,6 +979,14 @@ export const zh = {
       currentVersion: '当前版本',
       check: '检查更新',
       latest: '已是最新 ({version})',
+      checking: '正在检查更新…',
+      error: '网络不可用，稍后再试',
+      upToDate: '已是最新版本 {version}',
+      available: '发现新版本 {version}',
+      updateNow: '立即更新',
+      later: '稍后',
+      noNotes: '本次更新没有提供更新说明。',
+      openFailed: '无法打开下载链接，请稍后再试。',
     },
     feedback: {
       content: '反馈内容',
