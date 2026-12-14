@@ -779,6 +779,7 @@ export default function PreviewScreen() {
   const pools = useStore((state) => state.pools);
   const poolItems = useStore((state) => state.poolItems);
   const setCurrent = useStore((state) => state.setCurrent);
+  const deactivateActiveRules = useStore((state) => state.deactivateActiveRules);
   const toggleFavorite = useStore((state) => state.toggleFavorite);
   const removeWallpaper = useStore((state) => state.removeWallpaper);
 
@@ -825,6 +826,13 @@ export default function PreviewScreen() {
    * turns it into 已启用 exactly once.
    */
   const livePickPendingRef = useRef(false);
+  /**
+   * Rule ids that were active when the live flow suspended the schedule. A
+   * cancelled picker restores exactly these so trying 动态壁纸 and backing out
+   * does not silently disable the user's automation. A successful picker keeps
+   * them off: the moving wallpaper is the single owner of the surface.
+   */
+  const suspendedRuleIdsRef = useRef<string[]>([]);
 
   /* ------------------------------------------------------------ coach mark */
 
@@ -1431,6 +1439,30 @@ export default function PreviewScreen() {
   /* ------------------------------------------------- live wallpaper return */
 
   /**
+   * Remember which rules are active and switch them off before the picker
+   * opens. The live wallpaper is about to own the surface, and both the native
+   * `onAppForeground` catch-up tick and the JS scheduler's AppState tick run on
+   * the resume from the picker; a due rule would write a still image over it.
+   * The 光栅 flow does the same through `activateParallaxRule`.
+   */
+  const suspendRulesForLiveWallpaper = useCallback(() => {
+    suspendedRuleIdsRef.current = useStore
+      .getState()
+      .rules.filter((rule) => rule.active)
+      .map((rule) => rule.id);
+    if (suspendedRuleIdsRef.current.length > 0) deactivateActiveRules();
+  }, [deactivateActiveRules]);
+
+  /** Put the rules a cancelled picker suspended back exactly as they were. */
+  const restoreSuspendedRules = useCallback(() => {
+    const ids = suspendedRuleIdsRef.current;
+    suspendedRuleIdsRef.current = [];
+    if (ids.length === 0) return;
+    const { setRuleActive } = useStore.getState();
+    ids.forEach((id) => setRuleActive(id, true));
+  }, []);
+
+  /**
    * The one success path after the system panel / direct bind: remember the
    * home surface and show 已启用. Guarded by livePickPendingRef, so the native
    * picker-return event and the foreground poll can never toast twice.
@@ -1438,9 +1470,13 @@ export default function PreviewScreen() {
   const showLiveWallpaperEnabled = useCallback(() => {
     if (!livePickPendingRef.current) return;
     livePickPendingRef.current = false;
+    // The live service owns the surface now; an active scheduled rule must not
+    // put a still image back over it when this same resume runs its tick.
+    suspendedRuleIdsRef.current = [];
+    deactivateActiveRules();
     if (item) setCurrent(item.id, 'home');
     showToast(t('parallax.statusApplied'), 'sparkles');
-  }, [item, setCurrent, showToast, t]);
+  }, [deactivateActiveRules, item, setCurrent, showToast, t]);
 
   /**
    * The deterministic picker-return callback: `WallpaperModule` emits the fresh
@@ -1454,11 +1490,13 @@ export default function PreviewScreen() {
         if (event.selected) {
           showLiveWallpaperEnabled();
         } else {
-          // The user cancelled; the clip stays stored for the next attempt.
+          // The user cancelled; the clip stays stored for the next attempt and
+          // the rules this flow suspended go back on.
           livePickPendingRef.current = false;
+          restoreSuspendedRules();
         }
       }),
-    [showLiveWallpaperEnabled]
+    [restoreSuspendedRules, showLiveWallpaperEnabled]
   );
 
   /**
@@ -1843,6 +1881,7 @@ export default function PreviewScreen() {
     runApplyFlash();
 
     try {
+      suspendedRuleIdsRef.current = [];
       // The one-shot method is preferred when the installed APK has it: it
       // stores BOTH the clip and its still, then attempts the direct bind in
       // the same call. The two arguments match the Kotlin signature exactly —
@@ -1857,6 +1896,10 @@ export default function PreviewScreen() {
           // The native call bound the service: the launcher now shows motion.
           // An Android live wallpaper is the home surface; the lock screen is
           // left to the still rows above.
+          // A scheduled still rule would replace the motion with a static
+          // wallpaper, so the live owner switches every other rule off — the
+          // same single-owner contract `activateParallaxRule` has.
+          deactivateActiveRules();
           setCurrent(item.id, 'home');
           showToast(t('preview.liveSet'), 'sparkles');
           return;
@@ -1869,15 +1912,25 @@ export default function PreviewScreen() {
       // The direct bind was refused: hand over to the system panel, which is
       // the only other route to binding a `WallpaperService`.
       if (canOpenLiveWallpaperPicker()) {
+        // The live clip is stored and the system picker is about to own the
+        // surface. Switch the scheduled still rules off BEFORE the picker
+        // returns: both the native `onAppForeground` catch-up tick and the JS
+        // scheduler's AppState tick run on that resume, and a due rule would
+        // write a static image straight over the live wallpaper. The 光栅 tap
+        // does the same through `activateParallaxRule`; a cancelled picker
+        // restores the snapshot taken here.
+        suspendRulesForLiveWallpaper();
         // The picker is its own task and normally returns without a result
         // code, so mark the wait BEFORE it opens; the native callback and the
         // foreground poll both settle this flag into 已启用.
         livePickPendingRef.current = true;
         const picked = await openLiveWallpaperPickerNative();
+        if (liveBridgeFailed(picked)) restoreSuspendedRules();
         if (!liveBridgeFailed(picked) && liveWallpaperBound(picked)) {
           // A second direct-bind attempt inside the picker succeeded, or the
           // system had already adopted the service: no panel is waiting.
           livePickPendingRef.current = false;
+          suspendedRuleIdsRef.current = [];
           setCurrent(item.id, 'home');
           showToast(t('preview.liveSet'), 'sparkles');
           return;
@@ -1889,12 +1942,24 @@ export default function PreviewScreen() {
       }
     } catch (error) {
       livePickPendingRef.current = false;
+      restoreSuspendedRules();
       showToast(bridgeErrorText(error) || t('preview.liveSetFailed'), 'shield');
     } finally {
       applyingRef.current = false;
       setApplying(false);
     }
-  }, [closeBubble, item, liveVideoUri, runApplyFlash, setCurrent, showToast, t]);
+  }, [
+    closeBubble,
+    deactivateActiveRules,
+    item,
+    liveVideoUri,
+    restoreSuspendedRules,
+    runApplyFlash,
+    setCurrent,
+    showToast,
+    suspendRulesForLiveWallpaper,
+    t,
+  ]);
 
   /* --------------------------------------------------------------- details */
 

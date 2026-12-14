@@ -2058,12 +2058,20 @@ class WallpaperModule(private val context: ReactApplicationContext) :
     }
 
     /**
-     * Turns [source] into the string the wallpaper service opens later:
+     * Turns [source] into the string the wallpaper service opens later.
      *
-     *  - `content://` — a durable grant is taken when the provider allows it and
-     *    the URI is stored as is; otherwise the clip is copied into app storage
-     *    so it is still readable after the process / device restarts.
-     *  - `file://` or a plain path — validated and stored as an absolute path.
+     * Every live clip is materialised into `files/live/clip-<time>.<ext>` and the
+     * service only ever receives that private, durable absolute path:
+     *
+     *  - `content://` — validated now and always copied. Even a persistable
+     *    grant belongs to the app, not to the wallpaper's lifetime; storing the
+     *    URI instead of its bytes leaves the service with an unreadable source
+     *    as soon as the grant is gone (or the provider process restarts), which
+     *    is exactly the "live wallpaper falls back to the still" symptom.
+     *  - `file://` or a plain path — validated and copied unless it already is
+     *    one of our own clips. A Motion Photo's extracted MP4 lives in the app
+     *    **cache**, which the OS may clear at any time; the wallpaper must not
+     *    depend on it.
      *  - `http(s)://` — rejected: a live wallpaper must not depend on a network
      *    fetch every time the launcher becomes visible.
      */
@@ -2078,20 +2086,6 @@ class WallpaperModule(private val context: ReactApplicationContext) :
             // here with a readable error, not freeze the wallpaper later.
             context.contentResolver.openAssetFileDescriptor(uri, "r")?.use { }
                 ?: throw IOException("ContentResolver 没有返回视频数据流")
-
-            val persisted = try {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-                true
-            } catch (error: SecurityException) {
-                // The picker handed out a one-shot grant; keep a copy instead so
-                // the wallpaper still plays after a reboot.
-                Log.i(TAG, "clip grant is not persistable; copying the clip into app storage", error)
-                false
-            }
-            if (persisted) return source
             return copyLiveClip(uri)
         }
 
@@ -2103,7 +2097,43 @@ class WallpaperModule(private val context: ReactApplicationContext) :
         val file = File(path)
         if (!file.isFile) throw IOException("视频文件不存在：${source.take(120)}")
         if (!file.canRead()) throw IOException("没有读取视频文件的权限：${source.take(120)}")
-        return file.absolutePath
+        // Re-setting the same wallpaper: the clip already lives in files/live,
+        // so keep it rather than copying it over itself (and pruning the copy).
+        if (isStoredLiveClip(file)) return file.absolutePath
+        return copyLiveFile(file)
+    }
+
+    /** True when [file] is one of the clips [copyLiveFile] / [copyLiveClip] persisted. */
+    private fun isStoredLiveClip(file: File): Boolean =
+        file.parentFile?.absolutePath == liveDirectory().absolutePath &&
+            file.name.startsWith(CLIP_PREFIX)
+
+    /** Streams a local clip into `files/live/` and returns its absolute path. */
+    private fun copyLiveFile(source: File): String {
+        val extension = source.name
+            .substringAfterLast('.', "mp4")
+            .lowercase(Locale.ROOT)
+            .takeIf { suffix -> VIDEO_EXTENSIONS.any { it == ".$suffix" } }
+            ?: "mp4"
+        val directory = liveDirectory()
+        val target = File(directory, "$CLIP_PREFIX${System.currentTimeMillis()}.$extension")
+        try {
+            FileInputStream(source).use { input ->
+                FileOutputStream(target).use { output ->
+                    input.copyTo(output, CLIP_COPY_BUFFER)
+                }
+            }
+        } catch (error: Exception) {
+            // Never leave a truncated clip behind for the wallpaper to find.
+            target.delete()
+            throw error
+        }
+        if (target.length() <= 0L) {
+            target.delete()
+            throw IOException("视频文件为空")
+        }
+        pruneLiveClips(target)
+        return target.absolutePath
     }
 
     /** Streams a picked clip into `files/live/clip-<time>.<ext>` and returns its path. */

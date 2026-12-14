@@ -207,6 +207,14 @@ type Actions = {
    * wallpaper over it again.
    */
   deactivateParallaxRules: () => void;
+  /**
+   * Turn every active rule off once a video live wallpaper takes over the
+   * surface. A scheduled still apply would replace the moving wallpaper with a
+   * static image — the foreground catch-up tick runs exactly when the system
+   * picker returns — so the live wallpaper must become the single owner, the
+   * same way `activateParallaxRule` makes a 光栅 rule the owner.
+   */
+  deactivateActiveRules: () => void;
   setRuleActive: (id: string, active: boolean) => void;
   /**
    * Make one `parallax` rule the live-wallpaper owner after a successful set:
@@ -364,6 +372,16 @@ export const useStore = create<State & Actions>()(
         set((state) => {
           const rules = withoutActiveParallax(state.rules);
           return rules === state.rules ? {} : { rules };
+        }),
+
+      deactivateActiveRules: () =>
+        set((state) => {
+          if (!state.rules.some((rule) => rule.active)) return {};
+          return {
+            rules: state.rules.map((rule) =>
+              rule.active ? { ...rule, active: false } : rule
+            ),
+          };
         }),
 
       setRuleActive: (id, active) =>

@@ -185,7 +185,24 @@ class WallflowLiveWallpaperService : WallpaperService() {
                     error,
                     "WallflowLiveWallpaperService.$where"
                 )
+                logFallback("$where failed", error)
                 degradeToStatic()
+            }
+        }
+
+        /**
+         * The quiet status path for "the moving wallpaper is showing the still":
+         * one warning under the `WallflowLive` tag with the concrete reason.
+         * Nothing is shown to the user — the launcher only ever has the frame —
+         * but `adb logcat -s WallflowLive` now says exactly why playback did
+         * not take over (missing clip, unreadable clip, player / prepare error,
+         * surface gone, ...), instead of leaving a static frame unexplained.
+         */
+        private fun logFallback(reason: String, error: Throwable? = null) {
+            if (error != null) {
+                Log.w(LIVE_TAG, "falling back to the still frame: $reason", error)
+            } else {
+                Log.w(LIVE_TAG, "falling back to the still frame: $reason")
             }
         }
 
@@ -254,7 +271,15 @@ class WallflowLiveWallpaperService : WallpaperService() {
                 Log.i(LIVE_TAG, "onSurfaceChanged ${width}x$height format=$format")
                 // A resize / rotation hands us a new, empty buffer. Only repaint
                 // while no decoder owns the surface (see the class comment).
-                if (player == null) drawStill()
+                if (player == null) {
+                    drawStill()
+                    // The surface can be laid out after visibility was already
+                    // reported (or after an earlier attempt failed). Try the
+                    // player again here so a live wallpaper that was just
+                    // confirmed never stays on the still merely because the
+                    // visibility callback arrived before the surface existed.
+                    maybeStartPlayback()
+                }
             }
         }
 
@@ -356,12 +381,14 @@ class WallflowLiveWallpaperService : WallpaperService() {
             val target: Surface? = holder.surface
             if (target == null || !target.isValid) {
                 Log.w(TAG, "wallpaper surface is not valid yet; keeping the still frame")
+                logFallback("the wallpaper surface is not valid yet")
                 return
             }
 
             val clip = clipPath()
             if (clip.isBlank()) {
                 Log.i(LIVE_TAG, "no clip saved; showing the still frame only")
+                logFallback("no clip is stored in wallflow_live_wallpaper (KEY_CLIP is empty)")
                 // The surface may be new (a re-created buffer after the clip was
                 // cleared): paint the still into it instead of leaving it black.
                 drawStill()
@@ -369,7 +396,7 @@ class WallflowLiveWallpaperService : WallpaperService() {
             }
             if (!clipIsReadable(clip)) {
                 Log.w(TAG, "the saved clip is gone or unreadable; keeping the still: $clip")
-                Log.i(LIVE_TAG, "saved clip is not readable; keeping the still frame")
+                logFallback("the stored clip is gone or unreadable: $clip")
                 drawStill()
                 return
             }
@@ -399,6 +426,7 @@ class WallflowLiveWallpaperService : WallpaperService() {
                 // taking the wallpaper process down.
                 Log.e(TAG, "could not create a player for the live clip: $clip", error)
                 WallflowCrashLog.record(appContext, error, "WallflowLiveWallpaperService.createPlayer")
+                logFallback("could not create a MediaPlayer for the clip: $clip", error)
                 drawStill()
                 return
             }
@@ -422,6 +450,7 @@ class WallflowLiveWallpaperService : WallpaperService() {
                 // Includes IOException, SecurityException for a revoked
                 // content:// grant, and IllegalStateException for a bad source.
                 Log.e(TAG, "could not open the live clip: $clip", error)
+                logFallback("could not open the clip (setDataSource failed): $clip", error)
                 stopPlayback("clip could not be opened")
                 drawStill()
                 return
@@ -436,6 +465,7 @@ class WallflowLiveWallpaperService : WallpaperService() {
                     val preparedSurface = preparedHolder.surface
                     if (preparedSurface == null || !preparedSurface.isValid) {
                         Log.w(TAG, "the wallpaper surface went away before the first frame")
+                        logFallback("the wallpaper surface went away before the first frame")
                         stopPlayback("surface went away")
                         degradeToStatic()
                         return@setOnPreparedListener
@@ -466,6 +496,7 @@ class WallflowLiveWallpaperService : WallpaperService() {
                         )
                     } catch (error: Throwable) {
                         Log.e(TAG, "could not start the live clip: $clip", error)
+                        logFallback("could not start the clip: $clip", error)
                         stopPlayback("clip could not be started")
                         degradeToStatic()
                     }
@@ -478,6 +509,7 @@ class WallflowLiveWallpaperService : WallpaperService() {
                         error,
                         "WallflowLiveWallpaperService.onPrepared"
                     )
+                    logFallback("onPrepared failed", error)
                     degradeToStatic()
                 }
             }
@@ -504,6 +536,7 @@ class WallflowLiveWallpaperService : WallpaperService() {
                     // event retries from scratch.
                     Log.e(TAG, "live clip failed (what=$what extra=$extra): $clip")
                     if (failed === player) {
+                        logFallback("MediaPlayer error (what=$what extra=$extra): $clip")
                         stopPlayback("clip playback error")
                         degradeToStatic()
                     }
@@ -542,6 +575,7 @@ class WallflowLiveWallpaperService : WallpaperService() {
                 val liveSurface = surfaceHolder?.surface
                 if (liveSurface == null || !liveSurface.isValid || player !== created) {
                     Log.w(TAG, "the wallpaper surface went away before prepare")
+                    logFallback("the wallpaper surface went away before prepare")
                     stopPlayback("surface went away before prepare")
                     drawStill()
                     return
@@ -549,6 +583,7 @@ class WallflowLiveWallpaperService : WallpaperService() {
                 created.prepareAsync()
             } catch (error: Throwable) {
                 Log.e(TAG, "could not prepare the live clip: $clip", error)
+                logFallback("could not prepare the clip: $clip", error)
                 stopPlayback("clip could not be prepared")
                 drawStill()
             }
@@ -689,6 +724,7 @@ class WallflowLiveWallpaperService : WallpaperService() {
                 if (frame != null) {
                     drawCentreCrop(canvas, frame, width, height)
                 } else {
+                    Log.w(LIVE_TAG, "no still frame is available; painting the placeholder gradient")
                     drawPlaceholder(canvas, width, height)
                 }
             } catch (error: Throwable) {
@@ -751,6 +787,7 @@ class WallflowLiveWallpaperService : WallpaperService() {
             }
             if (decoded == null) {
                 Log.w(TAG, "fallback frame missing or undecodable: $path")
+                Log.w(LIVE_TAG, "the fallback still frame could not be decoded: $path")
             } else {
                 fallback = decoded
             }
