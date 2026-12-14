@@ -114,6 +114,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import Svg, { Path, Rect as SvgRect } from 'react-native-svg';
 
 import ScalePressable from './Pressable/ScalePressable';
+import { useT } from '../i18n';
 import { colors, radius } from '../theme';
 
 /**
@@ -183,47 +184,53 @@ export const COACH_ORDER: readonly CoachKey[] = [
   'preview.apply',
 ];
 
-/** The copy of one mark: one line of what it is, one of what it does. */
-const COACH_COPY: Readonly<Record<CoachKey, { readonly title: string; readonly text: string }>> = {
+/**
+ * The copy of one mark: one line of what it is, one of what it does. Only the
+ * dictionary keys live here — `useCoachMark` resolves them with the live `t`,
+ * so the marks follow the language switch like every other screen.
+ */
+const COACH_COPY_KEYS: Readonly<
+  Record<CoachKey, { readonly titleKey: string; readonly textKey: string }>
+> = {
   'home.carousel': {
-    title: '滑动浏览壁纸',
-    text: '左右滑动挑一张卡，点开可以全屏预览、调整画面，再设为主屏或锁屏。',
+    titleKey: 'coach.homeCarousel.title',
+    textKey: 'coach.homeCarousel.text',
   },
   'home.card': {
-    title: '当前壁纸',
-    text: '这一行是现在的主屏和锁屏；右下角的两个圆钮换下一张、随机换一张。',
+    titleKey: 'coach.homeCard.title',
+    textKey: 'coach.homeCard.text',
   },
   'home.tabbar': {
-    title: '底部导航',
-    text: '在这里切换首页、专辑和规则；点 + 随时导入新壁纸或新建专辑。',
+    titleKey: 'coach.homeTabbar.title',
+    textKey: 'coach.homeTabbar.text',
   },
   'pools.new': {
-    title: '新建专辑',
-    text: '点 + 新建专辑，把同一组壁纸收在一起；规则可以只轮换某个专辑里的图。',
+    titleKey: 'coach.poolsNew.title',
+    textKey: 'coach.poolsNew.text',
   },
   'pools.allphotos': {
-    title: '全部照片',
-    text: '点这里打开整个库的缩略图墙，可以筛选、长按多选，一次处理一批图。',
+    titleKey: 'coach.poolsAllPhotos.title',
+    textKey: 'coach.poolsAllPhotos.text',
   },
   'photos.filter': {
-    title: '筛选照片',
-    text: '按来源、排序和专辑过滤这面墙；条件选好后点「应用」才会生效。',
+    titleKey: 'coach.photosFilter.title',
+    textKey: 'coach.photosFilter.text',
   },
   'rules.add': {
-    title: '新建规则',
-    text: '点 + 创建一条规则：选触发条件和要轮换的图片，到点由后台服务自动换图。',
+    titleKey: 'coach.rulesAdd.title',
+    textKey: 'coach.rulesAdd.text',
   },
   'rules.switch': {
-    title: '启用规则',
-    text: '卡片右上角的小圆点是这条规则的开关，点一下就能让它生效或暂停。',
+    titleKey: 'coach.rulesSwitch.title',
+    textKey: 'coach.rulesSwitch.text',
   },
   'settings.backup': {
-    title: '备份与恢复',
-    text: '把整个库导出成一份 JSON 备份，换机或重装后用「从文件恢复」找回。',
+    titleKey: 'coach.settingsBackup.title',
+    textKey: 'coach.settingsBackup.text',
   },
   'preview.apply': {
-    title: '设为壁纸',
-    text: '点这个按钮选主屏、锁屏或两者；写进系统之前先把构图调好。',
+    titleKey: 'coach.previewApply.title',
+    textKey: 'coach.previewApply.text',
   },
 };
 
@@ -424,14 +431,15 @@ export type CoachMarkSpec = {
  */
 export function useCoachMark(): CoachMarkSpec | null {
   const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const t = useT();
   return useMemo(() => {
     const key = pickKey(state);
     if (key === null) return null;
     const rect = state.targets.get(key);
     if (!rect) return null;
-    const copy = COACH_COPY[key];
-    return { key, rect, title: copy.title, text: copy.text };
-  }, [state]);
+    const copy = COACH_COPY_KEYS[key];
+    return { key, rect, title: t(copy.titleKey), text: t(copy.textKey) };
+  }, [state, t]);
 }
 
 /* --------------------------------------------------------------- the hook */
@@ -645,12 +653,16 @@ export function CoachMark({
   rect,
   title,
   text,
-  stepLabel = '下一步',
-  skipLabel = '跳过',
+  stepLabel,
+  skipLabel,
   onNext,
   onSkip,
 }: CoachMarkProps) {
+  const t = useT();
   const { width, height } = useWindowDimensions();
+  /** Defaults: 下一步 / 跳过, in the language currently selected. */
+  const resolvedStepLabel = stepLabel ?? t('onboarding.next');
+  const resolvedSkipLabel = skipLabel ?? t('coach.skip');
   /** One value for the whole entrance: dim opacity, tooltip opacity, scale. */
   const progress = useRef(new Animated.Value(0)).current;
 
@@ -744,10 +756,10 @@ export function CoachMark({
             pressedScale={0.96}
             haptic
             accessibilityRole="button"
-            accessibilityLabel={skipLabel}
-            accessibilityHint="不再显示新手引导"
+            accessibilityLabel={resolvedSkipLabel}
+            accessibilityHint={t('coach.skipHint')}
           >
-            <Text style={styles.skipLabel}>{skipLabel}</Text>
+            <Text style={styles.skipLabel}>{resolvedSkipLabel}</Text>
           </ScalePressable>
 
           <ScalePressable
@@ -756,9 +768,9 @@ export function CoachMark({
             pressedScale={0.96}
             haptic
             accessibilityRole="button"
-            accessibilityLabel={stepLabel}
+            accessibilityLabel={resolvedStepLabel}
           >
-            <Text style={styles.nextLabel}>{stepLabel}</Text>
+            <Text style={styles.nextLabel}>{resolvedStepLabel}</Text>
           </ScalePressable>
         </View>
       </Animated.View>

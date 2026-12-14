@@ -36,6 +36,14 @@ export const en: Dictionary = {
     rulesCount: '{count} rules',
   },
 
+  time: {
+    label: 'Time',
+    title: '{label} time',
+    openHint: 'Open the system time picker',
+    confirm: 'OK',
+    done: 'Done',
+  },
+
   home: {
     settingsA11y: 'Settings',
     settingsHint: 'Open settings',
@@ -58,6 +66,30 @@ export const en: Dictionary = {
     allPhotos: 'All photos',
     rotated: 'Switched to the next wallpaper',
     applyFailed: 'Failed to set the wallpaper. Check system permissions.',
+  },
+
+  pool: {
+    nameLabel: 'Album name',
+    namePlaceholder: 'e.g. Morning light',
+    nameRequired: 'Enter an album name',
+    createTitle: 'New album',
+    create: 'Create',
+    importFromAlbum: 'Import from gallery',
+    archive: 'Archive',
+    archivedToast: 'Archived {count} wallpapers',
+    rename: 'Rename',
+    deleteAlbum: 'Delete album',
+    deleteMessage: 'Delete “{name}”? Wallpapers in the album will not be deleted.',
+    fallbackName: 'Album',
+    manageA11y: 'Manage album',
+    importImagesA11y: 'Import images',
+    importUnreadable: 'Unable to read this image',
+    importUnreadableSelection: 'Unable to read the selected images',
+    nothingToImport: 'No images to import',
+    importing: 'Importing…',
+    importFailed: 'Import failed. Try again.',
+    imported: 'Imported {count} wallpapers',
+    importedPartial: 'Imported {imported}, {failed} failed',
   },
 
   rules: {
@@ -85,6 +117,16 @@ export const en: Dictionary = {
       hoursAgo: '{count} h ago',
       daysAgo: '{count} d ago',
       date: '{month}/{day}',
+    },
+  },
+
+  logs: {
+    emptyTitle: 'No run history yet',
+    emptyHint: 'Rule runs and manual actions will appear here',
+    kind: {
+      rule: 'Rule trigger',
+      manual: 'Manual run',
+      skipped: 'Skipped',
     },
   },
 
@@ -130,6 +172,7 @@ export const en: Dictionary = {
       sunrise: 'Switches daily at sunrise',
       sunset: 'Switches daily at sunset',
       unlock: 'Switches each time the phone unlocks',
+      parallax: 'Set as gyroscope wallpaper',
       auto: 'Auto-switch wallpaper',
     },
     name: {
@@ -143,6 +186,7 @@ export const en: Dictionary = {
       sunrise: 'At sunrise',
       sunset: 'At sunset',
       unlock: 'On unlock',
+      parallax: 'Gyroscope wallpaper',
       auto: 'Auto-switch',
     },
     enableRule: 'Enable rule',
@@ -169,6 +213,12 @@ export const en: Dictionary = {
     screensLabel: 'Screens',
     enableLabel: 'Enable rule',
     nextLabel: 'Next run',
+    a11y: {
+      decreaseInterval: 'Decrease interval',
+      intervalValue: 'Interval value',
+      increaseInterval: 'Increase interval',
+      weekday: 'Weekday {day}',
+    },
     trigger: {
       daily: 'Daily',
       interval: 'Interval',
@@ -179,6 +229,7 @@ export const en: Dictionary = {
       bluetooth: 'Bluetooth',
       unlock: 'Unlock',
       sunrise: 'Sunrise / sunset',
+      parallax: 'Gyroscope wallpaper',
     },
     unit: {
       minute: 'minutes',
@@ -218,6 +269,7 @@ export const en: Dictionary = {
     interval: {
       minutes: 'Every {minutes} min',
       hours: 'Every {hours} h',
+      empty: 'No interval set',
     },
     error: {
       nameRequired: 'Enter a rule name',
@@ -228,6 +280,10 @@ export const en: Dictionary = {
       wifiTooLong: 'The Wi-Fi name can be at most 32 characters',
       bluetoothRequired: 'Enter a Bluetooth device name',
       bluetoothTooLong: 'The Bluetooth device name can be at most 32 characters',
+      wifiUnreadable:
+        'Could not read the current Wi-Fi name (needs the system API and location permission). Enter it manually.',
+      bluetoothUnreadable:
+        'Could not read the current Bluetooth name (needs the system API and Bluetooth permission). Enter it manually.',
     },
     delete: {
       title: 'Delete rule',
@@ -250,9 +306,32 @@ export const en: Dictionary = {
         'Switches once daily at {event} (calculated locally from coordinates and rescheduled at midnight).',
       screenOff: 'Switches once when the screen turns off (you will see the new image when it wakes).',
       unlock: 'Switches once each time the phone unlocks.',
+      batteryAt: 'When the battery drops below {percent}%, it',
+      wifiAt: 'When connected to “{ssid}”, it',
+      wifiAtGeneric: 'When connected to Wi-Fi, it',
+      parallax:
+        'After you tap “Set wallpaper” on the rule details, it immediately sets the photos saved on the “Gyroscope wallpaper” page as the wallpaper. It ignores time and never opens the system wallpaper picker. It is applied again when the app starts or the wallpaper changes.',
     },
     hint: {
       screens: 'Add lock screen and home screen images in the rule details after saving.',
+      intervalStored: 'Saved in minutes: equals {minutes} min.',
+      intervalMin: 'Minimum 1 minute.',
+      intervalRequired: 'Enter a switch interval.',
+      dailyTime:
+        'Tap to use the system time picker. It uses 24-hour time and every minute can be selected.',
+      weekdayTime:
+        'On the selected days it switches once at this time. Tap to choose the time; every minute can be selected.',
+      battery:
+        'Switches once when the battery falls from above the threshold to below it, regardless of whether the phone is charging. After it fires, it waits until the battery returns above {reset}% to fire again. The current battery level is written to the “Automation self-check” log.',
+      wifi: 'Switches once when connected to this network; the name must match the SSID shown by the system exactly. Reading the network name needs location permission; if it cannot be read, the “Automation self-check” log states why, once.',
+      bluetooth:
+        'Switches once when connected to this Bluetooth device; the name must match what the system Bluetooth settings show exactly. Reading the device name needs Bluetooth permission.',
+      sunrise:
+        'Switches once at today’s local {event} time, calculated from your coordinates (falls back to 06:30 / 18:30 when coordinates are not set). It is recalculated and rescheduled at midnight every day.',
+      parallax:
+        'Tapping “Set wallpaper” on the rule details immediately sets this rule’s photos as the gyroscope wallpaper and keeps them applied. It never opens the system wallpaper picker and ignores time and weekdays. It is applied again when the app starts, the wallpaper changes, or the rule is saved.',
+      screen:
+        'Switches to another wallpaper each time the screen turns off; the new image is visible after unlocking. Just turning the screen on or opening the app does not switch.',
     },
   },
 
@@ -333,6 +412,20 @@ export const en: Dictionary = {
     dontNeed: 'Not needed',
     unknown: 'Unknown',
     nonAndroid: 'Not an Android device',
+    oem: {
+      xiaomi: 'Xiaomi',
+      huawei: 'Huawei',
+      honor: 'Honor',
+      oppo: 'OPPO',
+      realme: 'realme',
+      oneplus: 'OnePlus',
+      vivo: 'vivo',
+      samsung: 'Samsung',
+      google: 'Google',
+      motorola: 'Motorola',
+      meizu: 'Meizu',
+      sony: 'Sony',
+    },
     notes: {
       granted: '“{title}” granted',
       notNeeded: '“{title}” needs no separate grant on this version',
@@ -402,6 +495,62 @@ export const en: Dictionary = {
     },
   },
 
+  diagnostics: {
+    title: 'Automation self-check',
+    refresh: 'Check again',
+    checking: 'Checking…',
+    testing: 'Scheduling…',
+    testAction: 'Test trigger in 20 s',
+    testScheduled: 'Test trigger scheduled in {seconds} s',
+    testFailed: 'Test trigger failed: {detail}',
+    copyReport: 'Copy report',
+    copied: 'Copied',
+    copyFailed: 'Copy failed: clipboard unavailable',
+    notChecked: 'Not checked yet',
+    checkedAt: 'Checked at {time}',
+    unknown: 'Unknown',
+    yes: 'Yes',
+    no: 'No',
+    unknownError: 'Unknown error',
+    testAlarm: 'Test alarm',
+    scheduledEmpty: 'No alarms scheduled',
+    scheduledCount: '{count} scheduled',
+    noFixedTime: 'No fixed time',
+    nativeLogUnavailable: 'Native log unavailable',
+    logEmpty: 'No logs yet',
+    lastLines: 'Last {count} lines',
+    unknownWith: 'Unknown ({detail})',
+    statusA11y: '{label}: {status}',
+    footnote:
+      'When a native method is missing it shows Unknown instead of treating an unconfirmed state as on.',
+    exactAlarm: 'Exact alarms',
+    notifications: 'Notifications',
+    battery: 'Battery optimization ignored',
+    foregroundService: 'Foreground service running',
+    trigger: {
+      parallax: 'Gyroscope wallpaper',
+    },
+    relative: {
+      event: 'Event driven',
+      soon: 'Due now',
+      seconds: 'in {seconds} s',
+      minutes: 'in {minutes} min',
+      hours: 'in {hours} h',
+      days: 'in {days} d',
+    },
+    section: {
+      permissions: 'Permissions',
+      service: 'Service',
+      scheduled: 'Scheduled alarms',
+      log: 'Recent log',
+    },
+    report: {
+      title: 'WallFlow automation self-check',
+      checkedAt: 'Checked at: {time}',
+      line: '{label}: {value}',
+    },
+  },
+
   onboarding: {
     pages: {
       import: {
@@ -433,21 +582,93 @@ export const en: Dictionary = {
     pageA11y: 'Page {current} of {total}',
   },
 
+  coach: {
+    homeCarousel: {
+      title: 'Swipe through wallpapers',
+      text: 'Swipe sideways to pick a card. Tap one to preview it full screen, adjust the crop, then set it to your home or lock screen.',
+    },
+    homeCard: {
+      title: 'Current wallpaper',
+      text: 'This row is your current home and lock screens. The two round buttons at the bottom right switch to the next wallpaper or a random one.',
+    },
+    homeTabbar: {
+      title: 'Bottom navigation',
+      text: 'Switch between Home, Albums and Rules here. Tap + to import new wallpapers or create an album at any time.',
+    },
+    poolsNew: {
+      title: 'New album',
+      text: 'Tap + to create an album and group wallpapers together. A rule can rotate only one album.',
+    },
+    poolsAllPhotos: {
+      title: 'All photos',
+      text: 'Tap here to open the thumbnail wall for the whole library, where you can filter and long-press to select several at once.',
+    },
+    photosFilter: {
+      title: 'Filter photos',
+      text: 'Filter this wall by source, sort and album. Taps only apply after you choose Apply.',
+    },
+    rulesAdd: {
+      title: 'New rule',
+      text: 'Tap + to create a rule: pick a trigger and the images to rotate, and the background service switches wallpapers automatically.',
+    },
+    rulesSwitch: {
+      title: 'Enable rule',
+      text: 'The small dot at the top right of a card is the rule switch. Tap it to turn the rule on or pause it.',
+    },
+    settingsBackup: {
+      title: 'Backup & restore',
+      text: 'Export the whole library as a JSON backup and use Restore from file after switching phones or reinstalling.',
+    },
+    previewApply: {
+      title: 'Set wallpaper',
+      text: 'Tap this button to choose Home, Lock or both. Adjust the crop before it is written to the system.',
+    },
+    skip: 'Skip',
+    skipHint: 'Do not show the guide again',
+  },
+
   parallax: {
-    title: 'Parallax wallpaper',
+    title: 'Gyroscope wallpaper',
     backA11y: 'Back',
-    cardTitle: 'Choose 1-6 images; tilting the phone creates a 3D parallax shift.',
+    cardTitle: 'Choose 1-6 images; tilting the phone creates a 3D shift.',
     cardHint: 'System limit: a live wallpaper is used on both the home and lock screens.',
     limitHint: 'Choose up to 6',
     emptyTitle: 'No wallpapers yet',
-    emptyText: 'Import a few photos from the gallery to build a parallax wallpaper here.',
+    emptyText: 'Import a few photos from the gallery to build a gyroscope wallpaper here.',
     selectedCount: '{count}/{max} selected',
-    apply: 'Set parallax wallpaper',
+    apply: 'Set gyroscope wallpaper',
+    applyWallpaper: 'Set wallpaper',
     applying: 'Applying…',
-    applyA11y: 'Set parallax wallpaper',
-    statusPicker: 'Choose “WallFlow Parallax” in the system panel to apply it',
-    statusApplied: 'Enabled',
+    applyA11y: 'Set gyroscope wallpaper',
+    target: {
+      lock: 'Lock screen only',
+      home: 'Home screen only',
+      both: 'Lock + home screen',
+    },
+    stateUnset: 'Not set as wallpaper',
+    stateActive: 'In use',
+    statusPicker: 'Choose “WallFlow Gyroscope” in the system panel to apply it',
+    statusApplied: 'Gyroscope wallpaper set',
+    statusNeedsConfirm:
+      'Static wallpaper set for now; the animated effect still needs one confirmation in the system live-wallpaper picker',
     statusFailed: 'Failed to apply. Try again later.',
+  },
+
+  parallaxPreview: {
+    openA11y: 'Preview gyroscope wallpaper',
+    backA11y: 'Back',
+    hint: 'Tilt the phone and the wallpaper flips with the direction (system live wallpaper)',
+    enable: 'Enable gyroscope wallpaper',
+    applying: 'Enabling…',
+    enableA11y: 'Enable gyroscope wallpaper',
+    confirmLive: 'Confirm live wallpaper in system',
+    confirmLiveA11y: 'Confirm live wallpaper in system',
+    statusApplied: 'Gyroscope wallpaper set',
+    statusNeedsConfirm:
+      'Static wallpaper set for now; the animated effect still needs one confirmation in the system live-wallpaper picker',
+    statusPicker: 'Choose “WallFlow Gyroscope” in the system panel to finish',
+    statusFailed: 'Failed to apply. Try again later.',
+    empty: 'This rule has no photos to preview yet',
   },
 
   photos: {
@@ -511,7 +732,7 @@ export const en: Dictionary = {
     rows: {
       sync: 'Cloud sync',
       language: 'Language',
-      parallax: 'Parallax wallpaper',
+      parallax: 'Gyroscope wallpaper',
       appearance: 'Appearance',
       quality: 'Wallpaper quality',
       rules: 'Rule defaults',
@@ -572,12 +793,33 @@ export const en: Dictionary = {
       server: 'Server URL',
       username: 'Username',
       password: 'Password',
+      urlPlaceholder: 'https://dav.example.com/backup.zip',
+      userPlaceholder: 'me',
+      passwordPlaceholder: '••••••••',
       autoSync: 'Auto sync',
       lastSync: 'Last sync',
       never: 'Never synced',
       syncNow: 'Sync now',
+      uploadNow: 'Upload now',
+      downloadNow: 'Download now',
+      uploading: 'Uploading backup…',
+      downloading: 'Downloading and restoring…',
+      uploadDone: 'Uploaded {wallpapers} wallpapers and {media} media files',
+      downloadDone:
+        'Restored from the cloud: {wallpapers} wallpapers, {pools} albums, {poolItems} album items, {rules} rules, {media} media files',
+      uploadFailed: 'Upload failed: {detail}',
+      downloadFailed: 'Download failed: {detail}',
       needUrl: 'Enter a server URL first',
       saved: 'Saved',
+      idle: 'Enter the WebDAV backup file URL, then upload or download.',
+      errors: {
+        noBridge: 'Cloud sync is not available in this build',
+        buildFailed: 'Could not build the backup archive',
+        http: 'Server returned HTTP {status}',
+        network: 'Network request failed. Check the URL and connection.',
+        emptyDownload: 'The server returned an empty backup',
+        restoreFailed: 'The downloaded backup could not be restored: {detail}',
+      },
     },
     appearance: {
       brandColor: 'Accent color',
@@ -633,24 +875,88 @@ export const en: Dictionary = {
       status: 'Status',
       exportZip: 'Export as ZIP',
       restore: 'Restore from backup',
-      zipNote: 'The ZIP root contains backup.json. Both .zip and .json backups can be restored.',
+      zipNote:
+        'The ZIP contains backup.json and the referenced images/videos under media/. Both .zip and .json backups can be restored.',
       confirmNote:
-        'This backup will replace the current data ({wallpapers} wallpapers, {pools} albums, {rules} rules). This cannot be undone.',
-      confirmNote2: 'Only library data is restored; image files stay on the device at their existing URIs.',
+        'This backup will replace the current data ({wallpapers} wallpapers, {pools} albums, {poolItems} album items, {rules} rules, {media} media files). This cannot be undone.',
+      confirmNote2:
+        'Restoring also copies the image/video files from the backup into app storage and rewrites their URIs. Missing media is reported below.',
       keepData: 'Keep current data',
       confirmRestore: 'Confirm restore',
       exporting: 'Packing ZIP…',
       selecting: 'Choose a backup file…',
+      restoring: 'Restoring…',
       idle: 'Supports .zip and .json backups',
-      exportDone: 'Exported {count} wallpapers → {path}',
+      exportDone: 'Exported {count} wallpapers and {media} media files → {path}',
       exportFailed: 'Export failed: {detail}',
-      readDone: 'Backup read: {wallpapers} wallpapers, {pools} albums, {rules} rules',
+      readDone:
+        'Backup read: {wallpapers} wallpapers, {pools} albums, {poolItems} album items, {rules} rules, {media} media files',
       cancelled: 'Cancelled',
       readFailed: 'Read failed: {detail}',
       restoreCancelled: 'Restore cancelled',
-      restoreDone: 'Restored {wallpapers} wallpapers, {pools} albums, {rules} rules',
+      restoreDone:
+        'Restored {wallpapers} wallpapers, {pools} albums, {poolItems} album items, {rules} rules, {media} media files',
       restoreFailed: 'Restore failed: {detail}',
+      missingMedia:
+        '{count} referenced media files were missing from the backup and were not restored: {names}',
       unknownError: 'Unknown error',
+      fields: {
+        wallpapers: 'wallpapers',
+        pools: 'albums',
+        poolItems: 'album items',
+        rules: 'rules',
+        media: 'media files',
+        settings: 'settings',
+      },
+      errors: {
+        noExportBridge:
+          'This build has no backup export module, so the ZIP cannot be written',
+        noArchiveBridge: 'This build cannot build a cloud backup archive',
+        noDataImport: 'This build cannot restore a cloud backup',
+        exportFailed: 'Export failed',
+        noWallpaperBridge:
+          'This build has no wallpaper export module, so the system Pictures folder cannot be written',
+        noWallpapers: 'No wallpapers to export: the library is empty',
+        noSelectedWallpapers:
+          'No wallpapers to export: the selected wallpapers are not in the current library',
+        exportWallpapersFailed: 'Wallpaper export failed',
+        noImportBridge:
+          'This build has no backup import module, so the file picker cannot open',
+        readInvalid: 'Reading the backup failed: the file content is invalid',
+        empty: 'The backup file is empty',
+        emptyBackup: 'The backup file is empty',
+        readFailed: 'Reading the backup failed',
+        invalidJson: 'The backup file is not valid JSON',
+        rootNotObject: 'The backup root is not an object',
+        missingList: 'The backup is missing the {field} list',
+        badEntry: 'Backup entry {field} #{index} is invalid or incomplete',
+        schemaInvalid: 'The backup format version is invalid and cannot be restored',
+        schemaNewer:
+          'This backup was exported by a newer app version (format v{schema}); this build supports v{supported} only. Update the app first.',
+        restoreFailed: 'Restore failed',
+      },
+      warnings: {
+        poolItems:
+          '{count} album entries point to wallpapers missing from the library (kept, not dropped)',
+        poolItemsPool:
+          '{count} album entries point to an album missing from the backup (kept)',
+        ruleImages:
+          '{count} rule references point to wallpapers missing from the library (kept)',
+        activeMissing:
+          'The current wallpaper recorded in the backup is missing from the library and was cleared',
+        ruleFires:
+          '{count} rule fire records for rules not in the backup were dropped',
+        framing: 'Could not restore framing for {count} wallpapers',
+        flags: 'Could not restore the coach/onboarding flags',
+        badFraming: 'The framing for wallpaper {id} was invalid and was ignored',
+        unreferencedMedia:
+          '{count} media files in the archive were not referenced by backup.json',
+        ignoredEntries:
+          '{count} archive entries were not part of the backup format and were ignored',
+      },
+      ruleFallbackName: 'Rule {index}',
+      defaultFolder: 'System Downloads folder',
+      defaultPicturesFolder: 'System Pictures / WallFlow',
     },
     license: {
       status: 'Status',
@@ -672,7 +978,7 @@ export const en: Dictionary = {
     },
     premium: {
       line1:
-        'Parallax (dynamic depth) wallpapers are a Pro feature: stack up to 6 images for a 3D shift when you tilt the phone.',
+        'Gyroscope (dynamic depth) wallpapers are a Pro feature: stack up to 6 images for a 3D shift when you tilt the phone.',
       line2: 'You are on the free tier. Activate to use it; activation is fully offline and never connects to the network.',
       openLicense: 'Open license',
     },

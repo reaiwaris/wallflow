@@ -49,6 +49,7 @@ import DateTimePicker, {
 } from '@react-native-community/datetimepicker';
 
 import { Icon } from './Icon';
+import { useT } from '../i18n';
 import { select } from '../services/haptics';
 import { colors } from '../theme';
 
@@ -109,9 +110,12 @@ export type TimeWheelProps = {
 export function TimeWheel({
   value,
   onChange,
-  label = '时间',
+  label,
   onInteractionChange,
 }: TimeWheelProps) {
+  const t = useT();
+  /** The accessibility prefix and picker title; falls back to 「时间」. */
+  const shownLabel = label ?? t('time.label');
   /** The value as the field renders it, normalised to `HH:MM`. */
   const shown = formatClock(parseClock(value));
 
@@ -144,11 +148,11 @@ export function TimeWheel({
       value: parseClock(value),
       mode: 'time',
       display: 'default',
-      // 24-hour clock, every minute selectable, Chinese dialog buttons.
+      // 24-hour clock, every minute selectable, dialog buttons in the app language.
       is24Hour: true,
       minuteInterval: 1,
-      positiveButton: { label: '确定' },
-      negativeButton: { label: '取消' },
+      positiveButton: { label: t('time.confirm') },
+      negativeButton: { label: t('common.cancel') },
       onValueChange: (_event, date) => {
         // The dialog closes itself on 确定; this is the explicit "hide it after
         // selection" step, and a no-op when nothing is showing any more.
@@ -159,7 +163,7 @@ export function TimeWheel({
       onDismiss: finishAndroid,
       onError: finishAndroid,
     });
-  }, [commit, finishAndroid, value]);
+  }, [commit, finishAndroid, t, value]);
 
   const openIos = useCallback(() => {
     setDraft(parseClock(value));
@@ -191,9 +195,9 @@ export function TimeWheel({
         style={({ pressed }) => [styles.field, pressed && styles.fieldPressed]}
         onPress={openPicker}
         accessibilityRole="button"
-        accessibilityLabel={`${label}时间`}
+        accessibilityLabel={t('time.title', { label: shownLabel })}
         accessibilityValue={{ text: shown }}
-        accessibilityHint="打开系统时间选择器"
+        accessibilityHint={t('time.openHint')}
       >
         <Text style={styles.time}>{shown}</Text>
         <Icon name="clock" size={18} color={colors.text3} />
@@ -212,26 +216,28 @@ export function TimeWheel({
               style={StyleSheet.absoluteFill}
               onPress={() => closeIos(false)}
               accessibilityRole="button"
-              accessibilityLabel="取消"
+              accessibilityLabel={t('common.cancel')}
             />
             <View style={styles.iosCard}>
               <View style={styles.iosHead}>
                 <Pressable
                   onPress={() => closeIos(false)}
                   accessibilityRole="button"
-                  accessibilityLabel="取消"
+                  accessibilityLabel={t('common.cancel')}
                   hitSlop={8}
                 >
-                  <Text style={styles.iosCancel}>取消</Text>
+                  <Text style={styles.iosCancel}>{t('common.cancel')}</Text>
                 </Pressable>
-                <Text style={styles.iosTitle}>{`${label}时间`}</Text>
+                <Text style={styles.iosTitle}>
+                  {t('time.title', { label: shownLabel })}
+                </Text>
                 <Pressable
                   onPress={() => closeIos(true)}
                   accessibilityRole="button"
-                  accessibilityLabel="完成"
+                  accessibilityLabel={t('time.done')}
                   hitSlop={8}
                 >
-                  <Text style={styles.iosDone}>完成</Text>
+                  <Text style={styles.iosDone}>{t('time.done')}</Text>
                 </Pressable>
               </View>
               {/* iOS has no imperative dialog: the native wheel lives here. */}

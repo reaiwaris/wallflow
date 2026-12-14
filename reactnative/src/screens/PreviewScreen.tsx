@@ -104,10 +104,10 @@ import React, {
 } from 'react';
 import {
   Animated,
+  AppState,
   Easing,
   Image,
   Modal,
-  NativeModules,
   PanResponder,
   Platform,
   Pressable,
@@ -139,6 +139,16 @@ import { useCoach } from '../components/CoachMark';
 import LiveBadge from '../components/LiveBadge';
 import ScalePressable from '../components/Pressable/ScalePressable';
 import { wallpaper as wallpaperBridge } from '../native/wallpaper';
+import {
+  canOpenLiveWallpaperPicker,
+  canSetLiveWallpaper,
+  canSetLiveWallpaperVideo,
+  isLiveWallpaperSelected as readLiveWallpaperSelected,
+  openLiveWallpaperPicker as openLiveWallpaperPickerNative,
+  setLiveWallpaper as setLiveWallpaperNative,
+  setLiveWallpaperVideo as setLiveWallpaperVideoNative,
+  subscribeLiveWallpaperSelected,
+} from '../native/wallpaper';
 import { photo, tap } from '../services/haptics';
 import { LiveVideoView, detectLive } from '../services/live';
 import { useStore, type Pool } from '../store/state';
@@ -370,34 +380,26 @@ const SCREEN_CHOICES: readonly {
 /* ------------------------------------------------- live wallpaper bridge */
 
 /**
- * `WallpaperModule`'s live-wallpaper surface as this screen needs it. Every
- * member is optional on purpose: a build without a live-wallpaper bridge must
- * not affect the still 锁屏 / 主屏 / 两者 rows.
+ * The live-wallpaper flow, as this screen drives it:
  *
- * The shipped Kotlin module:
- *
- *  - `setLiveWallpaper(uri)` stores the clip and then tries
+ *  - `setLiveWallpaper(videoUri, stillUri)` stores BOTH halves and tries
  *    `WallpaperManager.setWallpaperComponent` itself. A normal bind resolves
  *    `{ ok: true, needsPick: false }`, so no system panel opens;
  *  - when the OS refuses the direct bind it resolves
- *    `{ ok: true, needsPick: true }`, and `openLiveWallpaperPicker()` is the
- *    fallback that opens the system preview (or binds directly and resolves
- *    `needsPick: false` when it still can);
- *  - `setLiveWallpaperVideo(uri)` is the clip-only form of the two-step path.
+ *    `{ ok: true, needsPick: true }`, and this screen calls
+ *    `openLiveWallpaperPicker()`, which retries the direct bind and otherwise
+ *    opens the system preview;
+ *  - the picker returns asynchronously (usually with no result code), so the
+ *    module emits `WallflowLiveWallpaperSelected` on resume and this screen
+ *    also polls `isLiveWallpaperSelected()` on the next foreground activation.
+ *  - `setLiveWallpaperVideo(uri)` is the clip-only legacy form of the path.
+ *
+ * The bridge wrappers live in `src/native/wallpaper.ts`; every one of them is
+ * optional in the installed APK, so the still rows keep working on an older
+ * build. The pair of arguments on `setLiveWallpaper` must match the Kotlin
+ * signature exactly: React Native rejects the wrong arity before the call
+ * reaches the module.
  */
-type LiveWallpaperBridge = {
-  /** One-shot: store the clip, bind directly when allowed, report the state. */
-  setLiveWallpaper?: (uri: string) => Promise<unknown>;
-  /** Store the clip only — the system picker still has to bind the service. */
-  setLiveWallpaperVideo?: (uri: string) => Promise<unknown>;
-  /** Bind directly when allowed, otherwise open the system preview / chooser. */
-  openLiveWallpaperPicker?: () => Promise<unknown>;
-};
-
-/** Resolved per call: the native proxy is not guaranteed at module scope. */
-function liveWallpaperBridge(): LiveWallpaperBridge | undefined {
-  return NativeModules.WallpaperModule as LiveWallpaperBridge | undefined;
-}
 
 /**
  * True when the native answer asks the user to confirm in the system picker.
@@ -816,6 +818,13 @@ export default function PreviewScreen() {
    * fade, and the timer callback cannot wait for the next render to find out.
    */
   const livePlayingRef = useRef(false);
+  /**
+   * Set while the system live-wallpaper panel is in front of the app. The
+   * picker's return is asynchronous and usually carries no result code, so the
+   * native selection callback / the next foreground poll settles this flag and
+   * turns it into 已启用 exactly once.
+   */
+  const livePickPendingRef = useRef(false);
 
   /* ------------------------------------------------------------ coach mark */
 
@@ -1419,6 +1428,79 @@ export default function PreviewScreen() {
     [toastIn, toastOut]
   );
 
+  /* ------------------------------------------------- live wallpaper return */
+
+  /**
+   * The one success path after the system panel / direct bind: remember the
+   * home surface and show 已启用. Guarded by livePickPendingRef, so the native
+   * picker-return event and the foreground poll can never toast twice.
+   */
+  const showLiveWallpaperEnabled = useCallback(() => {
+    if (!livePickPendingRef.current) return;
+    livePickPendingRef.current = false;
+    if (item) setCurrent(item.id, 'home');
+    showToast(t('parallax.statusApplied'), 'sparkles');
+  }, [item, setCurrent, showToast, t]);
+
+  /**
+   * The deterministic picker-return callback: `WallpaperModule` emits the fresh
+   * `getWallpaperInfo` verdict on resume because the system preview is its own
+   * task and usually delivers no activity result.
+   */
+  useEffect(
+    () =>
+      subscribeLiveWallpaperSelected((event) => {
+        if (!livePickPendingRef.current) return;
+        if (event.selected) {
+          showLiveWallpaperEnabled();
+        } else {
+          // The user cancelled; the clip stays stored for the next attempt.
+          livePickPendingRef.current = false;
+        }
+      }),
+    [showLiveWallpaperEnabled]
+  );
+
+  /**
+   * Fallback for a build / OEM where the event is dropped: when the app comes
+   * back to the foreground after the picker, ask `isLiveWallpaperSelected()`
+   * directly (same check the native event uses) and retry briefly, because the
+   * binder can land a moment after the activity resumes.
+   */
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let cancelled = false;
+
+    const check = async (attempt: number) => {
+      if (cancelled || !livePickPendingRef.current) return;
+      const selected = await readLiveWallpaperSelected();
+      if (cancelled || !livePickPendingRef.current) return;
+      if (selected) {
+        showLiveWallpaperEnabled();
+        return;
+      }
+      if (attempt < 4) {
+        timer = setTimeout(() => {
+          void check(attempt + 1);
+        }, 700);
+      }
+    };
+
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next !== 'active' || !livePickPendingRef.current) return;
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        void check(0);
+      }, 400);
+    });
+
+    return () => {
+      cancelled = true;
+      if (timer) clearTimeout(timer);
+      subscription.remove();
+    };
+  }, [showLiveWallpaperEnabled]);
+
   /* ------------------------------------------------------------- favourite */
 
   const onFavorite = useCallback(() => {
@@ -1750,8 +1832,7 @@ export default function PreviewScreen() {
       showToast(t('preview.liveNoVideo'), 'sparkles');
       return;
     }
-    const bridge = liveWallpaperBridge();
-    if (!bridge) {
+    if (!canSetLiveWallpaper() && !canSetLiveWallpaperVideo()) {
       showToast(t('preview.liveUnsupportedPlatform'), 'shield');
       return;
     }
@@ -1763,9 +1844,11 @@ export default function PreviewScreen() {
 
     try {
       // The one-shot method is preferred when the installed APK has it: it
-      // stores the clip AND attempts the direct bind in the same call.
-      if (typeof bridge.setLiveWallpaper === 'function') {
-        const result = await bridge.setLiveWallpaper(liveVideoUri);
+      // stores BOTH the clip and its still, then attempts the direct bind in
+      // the same call. The two arguments match the Kotlin signature exactly —
+      // a one-argument call is the old arity crash.
+      if (canSetLiveWallpaper()) {
+        const result = await setLiveWallpaperNative(liveVideoUri, item.uri);
         if (liveBridgeFailed(result)) {
           showToast(t('preview.liveSetFailed'), 'shield');
           return;
@@ -1778,30 +1861,34 @@ export default function PreviewScreen() {
           showToast(t('preview.liveSet'), 'sparkles');
           return;
         }
-      } else if (typeof bridge.setLiveWallpaperVideo === 'function') {
-        // Stores the clip; the direct bind / system panel is still ahead.
-        await bridge.setLiveWallpaperVideo(liveVideoUri);
       } else {
-        showToast(t('preview.liveVersionUnsupported'), 'shield');
-        return;
+        // Stores the clip; the direct bind / system panel is still ahead.
+        await setLiveWallpaperVideoNative(liveVideoUri);
       }
 
       // The direct bind was refused: hand over to the system panel, which is
       // the only other route to binding a `WallpaperService`.
-      if (typeof bridge.openLiveWallpaperPicker === 'function') {
-        const picked = await bridge.openLiveWallpaperPicker();
+      if (canOpenLiveWallpaperPicker()) {
+        // The picker is its own task and normally returns without a result
+        // code, so mark the wait BEFORE it opens; the native callback and the
+        // foreground poll both settle this flag into 已启用.
+        livePickPendingRef.current = true;
+        const picked = await openLiveWallpaperPickerNative();
         if (!liveBridgeFailed(picked) && liveWallpaperBound(picked)) {
           // A second direct-bind attempt inside the picker succeeded, or the
           // system had already adopted the service: no panel is waiting.
+          livePickPendingRef.current = false;
           setCurrent(item.id, 'home');
           showToast(t('preview.liveSet'), 'sparkles');
           return;
         }
         showToast(t(LIVE_PICK_HINT), 'sparkles');
       } else {
+        livePickPendingRef.current = false;
         showToast(t('preview.livePickerFailed'), 'shield');
       }
     } catch (error) {
+      livePickPendingRef.current = false;
       showToast(bridgeErrorText(error) || t('preview.liveSetFailed'), 'shield');
     } finally {
       applyingRef.current = false;

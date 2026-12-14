@@ -48,8 +48,8 @@
  * can say "Mon–Fri at 07:30" instead of only "on these days"; native/rules.ts
  * already schedules weekday alarms from `config.at` + `config.days`.
  *
- * 光栅壁纸 (parallax) has **no time and no weekday config**. It is event driven:
- * enabling the rule applies the stack saved on the 光栅壁纸 page immediately (by
+ * 陀螺仪壁纸 (parallax) has **no time and no weekday config**. It is event driven:
+ * enabling the rule applies the stack saved on the 陀螺仪壁纸 page immediately (by
  * binding the live-wallpaper service directly, so no system wallpaper picker is
  * ever opened) and keeps it applied — every app start / wallpaper change
  * re-asserts it. The form therefore shows only an explanation for this trigger,
@@ -157,12 +157,11 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon, type IconName } from './Icon';
 import { TimeWheel } from './TimeWheel';
+import { useT, type TFunction } from '../i18n';
 import {
   BATTERY_RESET_MARGIN,
-  batteryDueLabel,
   batteryThresholdFor,
   DEFAULT_INTERVAL_MINUTES,
-  wifiDueLabel,
 } from '../store/ruleEngine';
 import { useStore, type Rule } from '../store/state';
 import { colors, radius } from '../theme';
@@ -232,18 +231,18 @@ type SunWhen = 'sunrise' | 'sunset';
 type IntervalUnit = 'minute' | 'hour';
 
 /** The chooser tiles, in .trigger-grid order (reference omits the random/system kind). */
-const TRIGGERS: { type: TriggerType; label: string; icon: IconName }[] = [
-  { type: 'daily', label: '每天', icon: 'clock' },
-  { type: 'interval', label: '间隔', icon: 'refresh' },
-  { type: 'screen', label: '亮屏', icon: 'cellphone' },
-  { type: 'weekday', label: '星期', icon: 'calendar' },
-  { type: 'battery', label: '电量', icon: 'battery' },
-  { type: 'wifi', label: 'Wi-Fi', icon: 'wifi' },
-  { type: 'bluetooth', label: '蓝牙', icon: 'bluetooth' },
-  // 光栅壁纸 — the gyroscope parallax live wallpaper (Settings uses sparkles too).
-  { type: 'parallax', label: '光栅壁纸', icon: 'sparkles' },
+const TRIGGERS: { type: TriggerType; labelKey: string; icon: IconName }[] = [
+  { type: 'daily', labelKey: 'editor.trigger.daily', icon: 'clock' },
+  { type: 'interval', labelKey: 'editor.trigger.interval', icon: 'refresh' },
+  { type: 'screen', labelKey: 'editor.trigger.screen', icon: 'cellphone' },
+  { type: 'weekday', labelKey: 'editor.trigger.weekday', icon: 'calendar' },
+  { type: 'battery', labelKey: 'editor.trigger.battery', icon: 'battery' },
+  { type: 'wifi', labelKey: 'editor.trigger.wifi', icon: 'wifi' },
+  { type: 'bluetooth', labelKey: 'editor.trigger.bluetooth', icon: 'bluetooth' },
+  // 陀螺仪壁纸 — the gyroscope parallax live wallpaper (Settings uses sparkles too).
+  { type: 'parallax', labelKey: 'editor.trigger.parallax', icon: 'sparkles' },
   // ...nor a sun glyph, so 日出/日落 uses the sparkles icon.
-  { type: 'sunrise', label: '日出日落', icon: 'sparkles' },
+  { type: 'sunrise', labelKey: 'editor.trigger.sunrise', icon: 'sparkles' },
 ];
 
 /** 3 tiles per row; the last row is padded so `space-between` keeps the columns. */
@@ -254,9 +253,9 @@ const TRIGGER_SLOTS =
 const TRIGGER_TYPES: TriggerType[] = TRIGGERS.map(item => item.type);
 
 /** 分钟 / 小时 — the unit the interval stepper is read in. */
-const INTERVAL_UNITS: { value: IntervalUnit; label: string }[] = [
-  { value: 'minute', label: '分钟' },
-  { value: 'hour', label: '小时' },
+const INTERVAL_UNITS: { value: IntervalUnit; labelKey: string }[] = [
+  { value: 'minute', labelKey: 'editor.unit.minute' },
+  { value: 'hour', labelKey: 'editor.unit.hour' },
 ];
 
 /**
@@ -272,17 +271,6 @@ function toRuleTrigger(trigger: TriggerType): Rule['trigger'] {
 /** weekdayChips() renders Monday → Sunday, with Sunday = 0. */
 const WEEKDAY_ORDER = [1, 2, 3, 4, 5, 6, 0] as const;
 
-/** i18n weekdayShort.* */
-const WEEKDAY_LABEL: Record<number, string> = {
-  0: '日',
-  1: '一',
-  2: '二',
-  3: '三',
-  4: '四',
-  5: '五',
-  6: '六',
-};
-
 /** A brand-new weekday rule starts on the 工作日 set the tile is named after. */
 const DEFAULT_WEEKDAY_DAYS: number[] = [1, 2, 3, 4, 5];
 
@@ -290,23 +278,23 @@ const DEFAULT_WEEKDAY_DAYS: number[] = [1, 2, 3, 4, 5];
  * Quick presets for the weekday rule. 工作日 (Mon–Fri) leads because the tile is
  * the "工作日切换" kind; the chips below stay editable for one-off sets.
  */
-const WEEKDAY_PRESETS: { label: string; days: number[] }[] = [
-  { label: '工作日', days: DEFAULT_WEEKDAY_DAYS },
-  { label: '周末', days: [0, 6] },
-  { label: '每天', days: [0, 1, 2, 3, 4, 5, 6] },
+const WEEKDAY_PRESETS: { labelKey: string; days: number[] }[] = [
+  { labelKey: 'editor.weekdayPreset.workdays', days: DEFAULT_WEEKDAY_DAYS },
+  { labelKey: 'editor.weekdayPreset.weekend', days: [0, 6] },
+  { labelKey: 'editor.weekdayPreset.everyday', days: [0, 1, 2, 3, 4, 5, 6] },
 ];
 
 /** sunrise / sunset choice, written to Rule.config.when. */
-const SUN_WHENS: { value: SunWhen; label: string }[] = [
-  { value: 'sunrise', label: '日出' },
-  { value: 'sunset', label: '日落' },
+const SUN_WHENS: { value: SunWhen; labelKey: string }[] = [
+  { value: 'sunrise', labelKey: 'editor.sun.sunrise' },
+  { value: 'sunset', labelKey: 'editor.sun.sunset' },
 ];
 
 /** rules.lock / rules.home / rules.lockHome */
-const SCREEN_TARGETS: { value: ScreenTarget; label: string }[] = [
-  { value: 'lock', label: '锁屏' },
-  { value: 'home', label: '主屏' },
-  { value: 'both', label: '锁屏 + 主屏' },
+const SCREEN_TARGETS: { value: ScreenTarget; labelKey: string }[] = [
+  { value: 'lock', labelKey: 'rule.screen.lock' },
+  { value: 'home', labelKey: 'rule.screen.home' },
+  { value: 'both', labelKey: 'rule.screen.both' },
 ];
 
 /**
@@ -385,6 +373,38 @@ function targetFromRule(rule?: Rule): ScreenTarget {
 }
 
 /**
+ * A parallax rule stores the surfaces it owns in `config.target`. Older rules
+ * may predate that field, so fall back to the screens that actually hold photos.
+ */
+function parallaxTargetFromRule(rule?: Rule): ScreenTarget {
+  const config = (rule?.config ?? {}) as Record<string, unknown>;
+  if (
+    config.target === 'lock' ||
+    config.target === 'home' ||
+    config.target === 'both'
+  ) {
+    return config.target;
+  }
+  return targetFromRule(rule);
+}
+
+/** A parallax rule owns its surfaces only once `config.target` was written. */
+function hasParallaxTarget(rule?: Rule): boolean {
+  const target = (rule?.config as Record<string, unknown> | undefined)?.target;
+  return target === 'lock' || target === 'home' || target === 'both';
+}
+
+/** The parallax card says 正在使用 only while the rule owns its surfaces. */
+function isParallaxInUse(rule?: Rule): boolean {
+  return Boolean(
+    rule &&
+      rule.trigger === 'parallax' &&
+      rule.active &&
+      hasParallaxTarget(rule),
+  );
+}
+
+/**
  * Write the segmented choice back into the pair of screen image lists.
  * `both` mirrors the non-empty side so the rule actually drives both screens.
  */
@@ -434,16 +454,23 @@ function intervalMinutesFrom(value: string, unit: IntervalUnit): number {
 }
 
 /** 240 → `每 4 小时`, 90 → `每 90 分钟` — the wording the native log uses. */
-function intervalText(minutes: number): string {
+function intervalText(minutes: number, t: TFunction): string {
   if (!Number.isFinite(minutes) || minutes < MIN_INTERVAL_MINUTES) {
-    return '未填写间隔';
+    return t('editor.interval.empty');
   }
-  if (minutes < 60) return `每 ${minutes} 分钟`;
+  if (minutes < 60) return t('editor.interval.minutes', { minutes });
   const hours = minutes / 60;
   const shown = Number.isInteger(hours)
     ? String(hours)
     : String(Math.round(hours * 100) / 100);
-  return `每 ${shown} 小时`;
+  return t('editor.interval.hours', { hours: shown });
+}
+
+/** The whole percent the battery trigger previews, matching `batteryDueLabel`. */
+function batteryPercentValue(value: string): number {
+  const parsed = Number(value);
+  const threshold = Number.isFinite(parsed) ? parsed : 20;
+  return Math.min(100, Math.max(0, Math.round(threshold)));
 }
 
 /** The level the battery latch releases at (`threshold + 5`, clamped to 100). */
@@ -501,6 +528,7 @@ export function RuleEditorSheet({
   onClose,
 }: RuleEditorSheetProps) {
   const insets = useSafeAreaInsets();
+  const t = useT();
   const addRule = useStore(state => state.addRule);
   const updateRule = useStore(state => state.updateRule);
   const deleteRule = useStore(state => state.deleteRule);
@@ -766,7 +794,7 @@ export function RuleEditorSheet({
       setIntervalValue(String(storedMinutes));
     }
     // `days` only means something for a weekday rule (a required day set).
-    // 光栅壁纸 has no weekday config any more, so it starts on the 工作日 preset
+    // 陀螺仪壁纸 has no weekday config any more, so it starts on the 工作日 preset
     // like the other kinds and never reads `config.days`.
     setDays(
       storedTrigger === 'weekday'
@@ -779,8 +807,16 @@ export function RuleEditorSheet({
     setSsid(typeof config.ssid === 'string' ? config.ssid : '');
     setBtName(typeof config.name === 'string' ? config.name : '');
     setSunWhen(config.when === 'sunset' ? 'sunset' : 'sunrise');
-    setTarget(targetFromRule(rule));
-    setActive(rule?.active ?? true);
+    setTarget(
+      storedTrigger === 'parallax'
+        ? parallaxTargetFromRule(rule)
+        : targetFromRule(rule),
+    );
+    setActive(
+      storedTrigger === 'parallax'
+        ? Boolean(rule?.active && hasParallaxTarget(rule))
+        : rule?.active ?? true,
+    );
     setFocused(null);
     setFilling(null);
     setWheelTouching(false);
@@ -812,6 +848,25 @@ export function RuleEditorSheet({
     if (type === 'weekday' && days.length === 0) {
       setDays([...DEFAULT_WEEKDAY_DAYS]);
     }
+    if (type === 'parallax') {
+      // Enabling is implicit: a parallax rule only becomes live when the
+      // detail page's 设为壁纸 bubble writes config.target.
+      setActive(
+        Boolean(
+          rule &&
+            rule.trigger === 'parallax' &&
+            rule.active &&
+            hasParallaxTarget(rule),
+        ),
+      );
+      setTarget(
+        rule?.trigger === 'parallax' ? parallaxTargetFromRule(rule) : 'both',
+      );
+    } else if (trigger === 'parallax') {
+      // Leaving the parallax form restores the normal rule's own switch state.
+      setActive(rule ? rule.active : true);
+      setTarget(rule ? targetFromRule(rule) : 'both');
+    }
   };
 
   /* ------------------------------------------------------------- interval */
@@ -820,9 +875,9 @@ export function RuleEditorSheet({
   const intervalHint =
     intervalMinutes > 0
       ? intervalUnit === 'hour'
-        ? `按分钟保存在规则里：等于 ${intervalMinutes} 分钟。`
-        : '最短 1 分钟。'
-      : '请输入切换间隔。';
+        ? t('editor.hint.intervalStored', { minutes: intervalMinutes })
+        : t('editor.hint.intervalMin')
+      : t('editor.hint.intervalRequired');
 
   /** 分钟 ⇄ 小时: convert the number so "4 小时" and "240" stay the same rule. */
   const switchIntervalUnit = (next: IntervalUnit) => {
@@ -858,15 +913,15 @@ export function RuleEditorSheet({
       if (!current) {
         setConfigError(
           kind === 'wifi'
-            ? '读不到当前 Wi-Fi 名称（需要系统接口与定位权限），请手动填写'
-            : '读不到当前蓝牙名称（需要系统接口与蓝牙权限），请手动填写',
+            ? t('editor.error.wifiUnreadable')
+            : t('editor.error.bluetoothUnreadable'),
         );
         return;
       }
       if (kind === 'wifi') setSsid(current);
       else setBtName(current);
     },
-    [filling],
+    [filling, t],
   );
 
   /* -------------------------------------------------------------- pickers */
@@ -901,7 +956,7 @@ export function RuleEditorSheet({
   const handleSave = () => {
     const trimmed = name.trim();
     if (!trimmed) {
-      setError('请输入规则名称');
+      setError(t('editor.error.nameRequired'));
       nameRef.current?.focus();
       return;
     }
@@ -921,14 +976,17 @@ export function RuleEditorSheet({
         intervalMinutes > MAX_INTERVAL_MINUTES
       ) {
         setTimeError(
-          `切换间隔需在 ${MIN_INTERVAL_MINUTES}–${MAX_INTERVAL_MINUTES} 分钟之间`,
+          t('editor.error.interval', {
+            min: MIN_INTERVAL_MINUTES,
+            max: MAX_INTERVAL_MINUTES,
+          }),
         );
         return;
       }
       config.minutes = intervalMinutes;
     } else if (trigger === 'weekday') {
       if (days.length === 0) {
-        setConfigError('请至少选择一天');
+        setConfigError(t('editor.error.weekdayRequired'));
         return;
       }
       // native/rules.ts schedules weekday alarms from `at` + `days`
@@ -945,7 +1003,10 @@ export function RuleEditorSheet({
         parsed > MAX_BATTERY_THRESHOLD
       ) {
         setConfigError(
-          `电量阈值需在 ${MIN_BATTERY_THRESHOLD}–${MAX_BATTERY_THRESHOLD} 之间`,
+          t('editor.error.battery', {
+            min: MIN_BATTERY_THRESHOLD,
+            max: MAX_BATTERY_THRESHOLD,
+          }),
         );
         return;
       }
@@ -953,38 +1014,46 @@ export function RuleEditorSheet({
     } else if (trigger === 'wifi') {
       const network = ssid.trim();
       if (!network) {
-        setConfigError('请输入 Wi-Fi 名称');
+        setConfigError(t('editor.error.wifiRequired'));
         return;
       }
       if (network.length > 32) {
-        setConfigError('Wi-Fi 名称最多 32 个字符');
+        setConfigError(t('editor.error.wifiTooLong'));
         return;
       }
       config.ssid = network;
     } else if (trigger === 'bluetooth') {
       const device = btName.trim();
       if (!device) {
-        setConfigError('请输入蓝牙设备名称');
+        setConfigError(t('editor.error.bluetoothRequired'));
         return;
       }
       if (device.length > 32) {
-        setConfigError('蓝牙设备名称最多 32 个字符');
+        setConfigError(t('editor.error.bluetoothTooLong'));
         return;
       }
       // `config.name` matches the WebView editor's bluetooth field.
       config.name = device;
     } else if (trigger === 'parallax') {
-      // 光栅壁纸 is event driven: no `at`, no `days`, no other clock config.
-      // Anything a legacy `unlock` rule still carries is dropped here, so the
-      // engine never sees a time / weekday for this kind again.
+      // 陀螺仪壁纸 is event driven: no `at`, no `days`, no other clock config.
+      // `config.target` is the surface choice the detail page's 设为壁纸 bubble
+      // writes; keep it when the rule is edited here.
+      config.target = target;
     } else if (trigger === 'sunrise') {
       config.when = sunWhen;
     }
     // screen fires on its own: its config stays an empty object
 
-    const screens = screensForTarget(rule, target);
+    const screens =
+      trigger === 'parallax'
+        ? {
+            lock: [...(rule?.screens.lock ?? [])],
+            home: [...(rule?.screens.home ?? [])],
+          }
+        : screensForTarget(rule, target);
     const nextTrigger = toRuleTrigger(trigger);
 
+    let savedId: string;
     if (rule) {
       updateRule(rule.id, {
         name: trimmed,
@@ -993,14 +1062,32 @@ export function RuleEditorSheet({
         screens,
         active,
       });
+      savedId = rule.id;
     } else {
-      addRule({
+      savedId = addRule({
         name: trimmed,
         trigger: nextTrigger,
         config,
         screens,
         order: { lock: 'sequence', home: 'sequence' },
         active,
+      }).id;
+    }
+
+    // The parallax wallpaper owns every surface it uses, so it wins over the
+    // other rules; a normal rule saved active releases that ownership again.
+    const state = useStore.getState();
+    if (trigger === 'parallax' && active) {
+      state.rules.forEach(item => {
+        if (item.id !== savedId && item.active) {
+          state.setRuleActive(item.id, false);
+        }
+      });
+    } else if (trigger !== 'parallax' && active) {
+      state.rules.forEach(item => {
+        if (item.id !== savedId && item.trigger === 'parallax' && item.active) {
+          state.setRuleActive(item.id, false);
+        }
       });
     }
     // animate the panel out first; `onClose` fires when the motion ends
@@ -1012,19 +1099,24 @@ export function RuleEditorSheet({
   /** 删除规则: confirm first, then hand the id to the store and slide away. */
   const confirmDelete = useCallback(() => {
     if (!rule) return;
-    const label = name.trim() || rule.name.trim() || '这条规则';
-    Alert.alert('删除规则', `确定要删除「${label}」吗？删除后无法恢复。`, [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '删除',
-        style: 'destructive',
-        onPress: () => {
-          deleteRule(rule.id);
-          requestClose();
+    const label =
+      name.trim() || rule.name.trim() || t('editor.delete.defaultName');
+    Alert.alert(
+      t('editor.delete.title'),
+      t('editor.delete.message', { name: label }),
+      [
+        { text: t('common.cancel'), style: 'cancel' },
+        {
+          text: t('common.delete'),
+          style: 'destructive',
+          onPress: () => {
+            deleteRule(rule.id);
+            requestClose();
+          },
         },
-      },
-    ]);
-  }, [deleteRule, name, requestClose, rule]);
+      ],
+    );
+  }, [deleteRule, name, requestClose, rule, t]);
 
   /**
    * 下次触发 — one plain sentence for **every** trigger kind, previewed from the
@@ -1039,43 +1131,59 @@ export function RuleEditorSheet({
   const dueText = ((): string => {
     switch (trigger) {
       case 'daily':
-        return `每天 ${at} 切换一次。`;
+        return t('editor.next.daily', { time: at });
       case 'weekday': {
-        if (days.length === 0) return '未选择星期，保存前请至少选一天。';
+        if (days.length === 0) return t('editor.next.weekdayNone');
         const when =
           days.length === 7
-            ? '每天'
-            : `周${[...days]
+            ? t('rule.everyDay')
+            : `${t('rule.weekdayPrefix')}${[...days]
                 .sort((left, right) => left - right)
-                .map(day => WEEKDAY_LABEL[day])
-                .join('、')}`;
-        return `${when} ${at} 切换一次。`;
+                .map(day => t(`rule.weekdayShort.${day}`))
+                .join(t('rule.weekdayJoin'))}`;
+        return t('editor.next.weekday', { days: when, time: at });
       }
       case 'interval':
         if (intervalMinutes < MIN_INTERVAL_MINUTES) {
-          return '填写一个大于 0 的间隔后，这里会显示下次触发时间。';
+          return t('editor.next.intervalEmpty');
         }
-        return `${intervalText(intervalMinutes)}切换一次。`;
+        return t('editor.next.interval', {
+          interval: intervalText(intervalMinutes, t),
+        });
       case 'battery':
-        return `${batteryDueLabel(
-          threshold,
-        )}切换一次，回到 ${batteryResetLevel(threshold)}% 以上才会再次触发。`;
-      case 'wifi':
-        return `${wifiDueLabel(ssid)}切换一次。`;
+        return t('editor.next.battery', {
+          interval: t('editor.next.batteryAt', {
+            percent: batteryPercentValue(threshold),
+          }),
+          reset: batteryResetLevel(threshold),
+        });
+      case 'wifi': {
+        const network = ssid.trim();
+        return t('editor.next.wifi', {
+          interval: network
+            ? t('editor.next.wifiAt', { ssid: network })
+            : t('editor.next.wifiAtGeneric'),
+        });
+      }
       case 'bluetooth': {
         const device = btName.trim();
-        return device ? `连接到「${device}」时切换一次。` : '连接蓝牙设备时切换一次。';
+        return device
+          ? t('editor.next.bluetoothNamed', { name: device })
+          : t('editor.next.bluetooth');
       }
       case 'sunrise':
-        return `每天${
-          sunWhen === 'sunset' ? '日落' : '日出'
-        }时刻切换一次（按坐标本地计算，每天 0 点重新排期）。`;
+        return t('editor.next.sunrise', {
+          event:
+            sunWhen === 'sunset'
+              ? t('editor.sun.sunset')
+              : t('editor.sun.sunrise'),
+        });
       case 'parallax':
-        return '启用后立即把「光栅壁纸」页保存的照片设为动态壁纸；不看时间，也不会打开系统壁纸选择器。应用启动或切换壁纸后会再次应用。';
+        return t('editor.next.parallax');
       case 'screen':
-        return '每次熄屏时切换一次（亮屏后看到新图）。';
+        return t('editor.next.screenOff');
       default:
-        return '每次熄屏时切换一次（亮屏后看到新图）。';
+        return t('editor.next.screenOff');
     }
   })();
 
@@ -1083,14 +1191,14 @@ export function RuleEditorSheet({
     if (trigger === 'daily') {
       return (
         <Field
-          label="时刻"
-          hint="点按使用系统时间选择器，24 小时制，可以选到每一分钟。"
+          label={t('editor.field.time')}
+          hint={t('editor.hint.dailyTime')}
           error={timeError ?? undefined}
         >
           <TimeWheel
             value={at}
             onChange={setAt}
-            label="每天"
+            label={t('editor.trigger.daily')}
             onInteractionChange={handleWheelInteraction}
           />
         </Field>
@@ -1099,7 +1207,11 @@ export function RuleEditorSheet({
 
     if (trigger === 'interval') {
       return (
-        <Field label="切换间隔" hint={intervalHint} error={timeError ?? undefined}>
+        <Field
+          label={t('editor.field.interval')}
+          hint={intervalHint}
+          error={timeError ?? undefined}
+        >
           <View style={styles.intervalRow}>
             <View style={styles.stepper}>
               <Pressable
@@ -1109,7 +1221,7 @@ export function RuleEditorSheet({
                 ]}
                 onPress={() => nudgeInterval(-1)}
                 accessibilityRole="button"
-                accessibilityLabel="减少间隔"
+                accessibilityLabel={t('editor.a11y.decreaseInterval')}
               >
                 <Text style={styles.stepGlyph}>−</Text>
               </Pressable>
@@ -1125,7 +1237,7 @@ export function RuleEditorSheet({
                 keyboardType="number-pad"
                 maxLength={5}
                 selectionColor={colors.accent}
-                accessibilityLabel="间隔数值"
+                accessibilityLabel={t('editor.a11y.intervalValue')}
               />
               <Pressable
                 style={({ pressed }) => [
@@ -1134,7 +1246,7 @@ export function RuleEditorSheet({
                 ]}
                 onPress={() => nudgeInterval(1)}
                 accessibilityRole="button"
-                accessibilityLabel="增加间隔"
+                accessibilityLabel={t('editor.a11y.increaseInterval')}
               >
                 <Text style={styles.stepGlyph}>+</Text>
               </Pressable>
@@ -1148,11 +1260,11 @@ export function RuleEditorSheet({
                     style={[styles.unitSegment, on && styles.unitSegmentOn]}
                     onPress={() => switchIntervalUnit(item.value)}
                     accessibilityRole="button"
-                    accessibilityLabel={item.label}
+                    accessibilityLabel={t(item.labelKey)}
                     accessibilityState={{ selected: on }}
                   >
                     <Text style={[styles.unitText, on && styles.unitTextOn]}>
-                      {item.label}
+                      {t(item.labelKey)}
                     </Text>
                   </Pressable>
                 );
@@ -1168,35 +1280,38 @@ export function RuleEditorSheet({
       return (
         <>
           <Field
-            label="切换时刻"
-            hint="在选中的星期，到这个时刻切换一次；点按选择时间，可以选到每一分钟。"
+            label={t('editor.field.weekdayTime')}
+            hint={t('editor.hint.weekdayTime')}
             error={timeError ?? undefined}
           >
             <TimeWheel
               value={at}
               onChange={setAt}
-              label="星期"
+              label={t('editor.trigger.weekday')}
               onInteractionChange={handleWheelInteraction}
             />
           </Field>
 
-          <Field label="生效星期" error={configError ?? undefined}>
+          <Field
+            label={t('editor.field.activeWeekdays')}
+            error={configError ?? undefined}
+          >
             <View style={styles.segmented}>
               {WEEKDAY_PRESETS.map(preset => {
                 const on = sameDays(days, preset.days);
                 return (
                   <Pressable
-                    key={preset.label}
+                    key={preset.labelKey}
                     style={[styles.segment, on && styles.segmentOn]}
                     onPress={() => applyDayPreset(preset.days)}
                     accessibilityRole="button"
-                    accessibilityLabel={preset.label}
+                    accessibilityLabel={t(preset.labelKey)}
                     accessibilityState={{ selected: on }}
                   >
                     <Text
                       style={[styles.segmentText, on && styles.segmentTextOn]}
                     >
-                      {preset.label}
+                      {t(preset.labelKey)}
                     </Text>
                   </Pressable>
                 );
@@ -1215,11 +1330,13 @@ export function RuleEditorSheet({
                     ]}
                     onPress={() => toggleDay(day)}
                     accessibilityRole="button"
-                    accessibilityLabel={`星期${WEEKDAY_LABEL[day]}`}
+                    accessibilityLabel={t('editor.a11y.weekday', {
+                      day: t(`rule.weekdayShort.${day}`),
+                    })}
                     accessibilityState={{ selected: on }}
                   >
                     <Text style={[styles.dayText, on && styles.dayTextOn]}>
-                      {WEEKDAY_LABEL[day]}
+                      {t(`rule.weekdayShort.${day}`)}
                     </Text>
                   </Pressable>
                 );
@@ -1233,10 +1350,10 @@ export function RuleEditorSheet({
     if (trigger === 'battery') {
       return (
         <Field
-          label="电量阈值（%）"
-          hint={`电量从阈值以上降到阈值以下时切换一次，不看手机是否在充电。触发后要等电量回到 ${batteryResetLevel(
-            threshold,
-          )}% 以上才会再次触发；当前电量会写在“自动化自检”的日志里。`}
+          label={t('editor.field.battery')}
+          hint={t('editor.hint.battery', {
+            reset: batteryResetLevel(threshold),
+          })}
           error={configError ?? undefined}
         >
           <TextInput
@@ -1264,8 +1381,8 @@ export function RuleEditorSheet({
     if (trigger === 'wifi') {
       return (
         <Field
-          label="Wi-Fi 名称"
-          hint="连接这个网络时切换一次；名称要和系统里显示的 SSID 完全一致。读取网络名称需要定位权限，读不到时“自动化自检”的日志会写明原因，而且只写一次。"
+          label={t('editor.field.wifi')}
+          hint={t('editor.hint.wifi')}
           error={configError ?? undefined}
         >
           <TextInput
@@ -1274,7 +1391,7 @@ export function RuleEditorSheet({
               setSsid(value);
               if (configError) setConfigError(null);
             }}
-            placeholder="例如：公司 Wi-Fi"
+            placeholder={t('editor.placeholder.wifi')}
             placeholderTextColor={colors.text3}
             style={[styles.input, focused === 'ssid' && styles.inputFocused]}
             onFocus={() => setFocused('ssid')}
@@ -1292,11 +1409,13 @@ export function RuleEditorSheet({
             onPress={() => fillCurrentName('wifi')}
             disabled={filling !== null}
             accessibilityRole="button"
-            accessibilityLabel="使用当前 Wi-Fi"
+            accessibilityLabel={t('editor.button.useCurrentWifi')}
             accessibilityState={{ disabled: filling !== null }}
           >
             <Text style={styles.fillBtnText}>
-              {filling === 'wifi' ? '正在读取…' : '使用当前 Wi-Fi'}
+              {filling === 'wifi'
+                ? t('editor.button.reading')
+                : t('editor.button.useCurrentWifi')}
             </Text>
           </Pressable>
         </Field>
@@ -1306,8 +1425,8 @@ export function RuleEditorSheet({
     if (trigger === 'bluetooth') {
       return (
         <Field
-          label="蓝牙设备"
-          hint="连接到这个蓝牙设备时切换一次；名称要和系统蓝牙设置里显示的完全一致。读取设备名需要蓝牙权限。"
+          label={t('editor.field.bluetooth')}
+          hint={t('editor.hint.bluetooth')}
           error={configError ?? undefined}
         >
           <TextInput
@@ -1316,7 +1435,7 @@ export function RuleEditorSheet({
               setBtName(value);
               if (configError) setConfigError(null);
             }}
-            placeholder="例如：AirPods Pro"
+            placeholder={t('editor.placeholder.bluetooth')}
             placeholderTextColor={colors.text3}
             style={[styles.input, focused === 'btName' && styles.inputFocused]}
             onFocus={() => setFocused('btName')}
@@ -1334,11 +1453,13 @@ export function RuleEditorSheet({
             onPress={() => fillCurrentName('bluetooth')}
             disabled={filling !== null}
             accessibilityRole="button"
-            accessibilityLabel="使用当前蓝牙"
+            accessibilityLabel={t('editor.button.useCurrentBluetooth')}
             accessibilityState={{ disabled: filling !== null }}
           >
             <Text style={styles.fillBtnText}>
-              {filling === 'bluetooth' ? '正在读取…' : '使用当前蓝牙'}
+              {filling === 'bluetooth'
+                ? t('editor.button.reading')
+                : t('editor.button.useCurrentBluetooth')}
             </Text>
           </Pressable>
         </Field>
@@ -1348,10 +1469,13 @@ export function RuleEditorSheet({
     if (trigger === 'sunrise') {
       return (
         <Field
-          label="日出或日落"
-          hint={`按当天的本地${
-            sunWhen === 'sunset' ? '日落' : '日出'
-          }时刻切换一次，时刻按坐标计算（未设坐标时回退 06:30 / 18:30）；每天 0 点会重新计算并重新排期。`}
+          label={t('editor.field.sunEvent')}
+          hint={t('editor.hint.sunrise', {
+            event:
+              sunWhen === 'sunset'
+                ? t('editor.sun.sunset')
+                : t('editor.sun.sunrise'),
+          })}
         >
           <View style={styles.segmented}>
             {SUN_WHENS.map(item => {
@@ -1362,10 +1486,12 @@ export function RuleEditorSheet({
                   style={[styles.segment, on && styles.segmentOn]}
                   onPress={() => setSunWhen(item.value)}
                   accessibilityRole="button"
-                  accessibilityLabel={item.label}
+                  accessibilityLabel={t(item.labelKey)}
                   accessibilityState={{ selected: on }}
                 >
-                  <Text style={styles.segmentText}>{item.label}</Text>
+                  <Text style={styles.segmentText}>
+                    {t(item.labelKey)}
+                  </Text>
                 </Pressable>
               );
             })}
@@ -1375,22 +1501,21 @@ export function RuleEditorSheet({
     }
 
     if (trigger === 'parallax') {
-      // 光栅壁纸 has no time / weekday config: it applies the stack saved on the
-      // 光栅壁纸 page and keeps it. Deliberately no TimeWheel / day chips here.
-      const copy =
-        '启用后立即把「光栅壁纸」页保存的照片设为动态壁纸，并一直保持；不打开系统壁纸选择器，也不看时间或星期。应用启动、切换壁纸或保存规则后会重新应用一次。';
-      return <Text style={styles.desc}>{copy}</Text>;
+      // 陀螺仪壁纸 has no time / weekday config: it applies the stack saved on the
+      // 陀螺仪壁纸 page and keeps it. Deliberately no TimeWheel / day chips here.
+      return <Text style={styles.desc}>{t('editor.hint.parallax')}</Text>;
     }
 
     // screen fires on its own; the reference shows no config for it
     return (
-      <Text style={styles.desc}>
-        每次熄屏时换一张壁纸，解锁后就能看到新图；只是点亮屏幕或打开应用不会切换。
-      </Text>
+      <Text style={styles.desc}>{t('editor.hint.screen')}</Text>
     );
   };
 
   const safeBottom = Math.max(insets.bottom, SAFE_BOTTOM_MIN);
+  const parallaxStateKey = isParallaxInUse(rule)
+    ? 'parallax.stateActive'
+    : 'parallax.stateUnset';
 
   return (
     <Modal
@@ -1410,7 +1535,7 @@ export function RuleEditorSheet({
             style={StyleSheet.absoluteFill}
             onPress={requestClose}
             accessibilityRole="button"
-            accessibilityLabel="关闭"
+            accessibilityLabel={t('common.close')}
           />
         </Animated.View>
 
@@ -1427,7 +1552,9 @@ export function RuleEditorSheet({
           </View>
 
           <View style={styles.head}>
-            <Text style={styles.title}>{rule ? '编辑规则' : '新建规则'}</Text>
+            <Text style={styles.title}>
+              {rule ? t('editor.titleEdit') : t('editor.titleNew')}
+            </Text>
             <Pressable
               style={({ pressed }) => [
                 styles.close,
@@ -1435,7 +1562,7 @@ export function RuleEditorSheet({
               ]}
               onPress={requestClose}
               accessibilityRole="button"
-              accessibilityLabel="关闭"
+              accessibilityLabel={t('common.close')}
               hitSlop={4}
             >
               <View style={styles.closeGlyph}>
@@ -1453,7 +1580,7 @@ export function RuleEditorSheet({
             nestedScrollEnabled
             scrollEnabled={!wheelTouching}
           >
-            <Field label="规则名称" error={error ?? undefined}>
+            <Field label={t('editor.nameLabel')} error={error ?? undefined}>
               <TextInput
                 ref={nameRef}
                 value={name}
@@ -1461,7 +1588,7 @@ export function RuleEditorSheet({
                   setName(value);
                   if (error) setError(null);
                 }}
-                placeholder="例如：连接公司 Wi-Fi"
+                placeholder={t('editor.namePlaceholder')}
                 placeholderTextColor={colors.text3}
                 style={[
                   styles.input,
@@ -1475,7 +1602,7 @@ export function RuleEditorSheet({
               />
             </Field>
 
-            <Field label="触发条件">
+            <Field label={t('editor.triggerLabel')}>
               <View style={styles.triggerGrid}>
                 {TRIGGERS.map(item => {
                   const on = trigger === item.type;
@@ -1489,7 +1616,7 @@ export function RuleEditorSheet({
                       ]}
                       onPress={() => selectTrigger(item.type)}
                       accessibilityRole="button"
-                      accessibilityLabel={item.label}
+                      accessibilityLabel={t(item.labelKey)}
                       accessibilityState={{ selected: on }}
                     >
                       <Icon
@@ -1502,10 +1629,21 @@ export function RuleEditorSheet({
                           styles.triggerLabel,
                           on && styles.triggerLabelOn,
                         ]}
-                        numberOfLines={1}
+                        numberOfLines={2}
                       >
-                        {item.label}
+                        {t(item.labelKey)}
                       </Text>
+                      {item.type === 'parallax' ? (
+                        <Text
+                          style={[
+                            styles.triggerState,
+                            on && styles.triggerLabelOn,
+                          ]}
+                          numberOfLines={1}
+                        >
+                          {t(parallaxStateKey)}
+                        </Text>
+                      ) : null}
                     </Pressable>
                   );
                 })}
@@ -1525,61 +1663,82 @@ export function RuleEditorSheet({
 
             {/* 下次触发 — live, plain-words description of the next fire */}
             <View style={styles.nextCard}>
-              <Text style={styles.nextCardLabel}>下次触发</Text>
+              <Text style={styles.nextCardLabel}>{t('editor.nextLabel')}</Text>
               <Text style={styles.nextCardText}>{dueText}</Text>
             </View>
 
-            <Field label="作用屏幕">
-              <View style={styles.segmented}>
-                {SCREEN_TARGETS.map(item => {
-                  const on = target === item.value;
-                  return (
-                    <Pressable
-                      key={item.value}
-                      style={[styles.segment, on && styles.segmentOn]}
-                      onPress={() => setTarget(item.value)}
-                      accessibilityRole="button"
-                      accessibilityLabel={item.label}
-                      accessibilityState={{ selected: on }}
-                    >
-                      <Text
-                        style={[styles.segmentText, on && styles.segmentTextOn]}
-                      >
-                        {item.label}
-                      </Text>
-                    </Pressable>
-                  );
-                })}
-              </View>
-            </Field>
-
-            {/* 光栅壁纸 ignores the image lists: it applies the saved 光栅 stack. */}
             {trigger === 'parallax' ? null : (
-              <Text style={styles.desc}>
-                保存后在规则详情里添加锁屏和主屏的图片。
-              </Text>
+              <Field label={t('editor.screensLabel')}>
+                <View style={styles.segmented}>
+                  {SCREEN_TARGETS.map(item => {
+                    const on = target === item.value;
+                    return (
+                      <Pressable
+                        key={item.value}
+                        style={[styles.segment, on && styles.segmentOn]}
+                        onPress={() => setTarget(item.value)}
+                        accessibilityRole="button"
+                        accessibilityLabel={t(item.labelKey)}
+                        accessibilityState={{ selected: on }}
+                      >
+                        <Text
+                          style={[
+                            styles.segmentText,
+                            on && styles.segmentTextOn,
+                          ]}
+                        >
+                          {t(item.labelKey)}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              </Field>
             )}
 
-            <View style={styles.group}>
-              <Pressable
-                style={({ pressed }) => [
-                  styles.row,
-                  pressed && styles.rowPressed,
-                ]}
-                onPress={() => setActive(value => !value)}
-                accessibilityRole="switch"
-                accessibilityLabel="启用规则"
-                accessibilityState={{ checked: active }}
-              >
-                <View style={styles.rowIcon}>
-                  <Icon name="sparkles" size={22} color={colors.text} />
+            {/* 陀螺仪壁纸 ignores the image lists: it applies the saved stack. */}
+            {trigger === 'parallax' ? null : (
+              <Text style={styles.desc}>{t('editor.hint.screens')}</Text>
+            )}
+
+            {trigger === 'parallax' ? (
+              <View style={styles.group}>
+                <View style={styles.row}>
+                  <View style={styles.rowIcon}>
+                    <Icon name="cellphone" size={22} color={colors.text} />
+                  </View>
+                  <View style={styles.surfaceCopy}>
+                    <Text style={styles.surfaceLabel}>
+                      {t(`parallax.target.${target}`)}
+                    </Text>
+                    <Text style={styles.surfaceState}>
+                      {t(parallaxStateKey)}
+                    </Text>
+                  </View>
                 </View>
-                <Text style={styles.rowLabel}>启用规则</Text>
-                <View style={[styles.switch, active && styles.switchOn]}>
-                  <View style={[styles.knob, active && styles.knobOn]} />
-                </View>
-              </Pressable>
-            </View>
+              </View>
+            ) : (
+              <View style={styles.group}>
+                <Pressable
+                  style={({ pressed }) => [
+                    styles.row,
+                    pressed && styles.rowPressed,
+                  ]}
+                  onPress={() => setActive(value => !value)}
+                  accessibilityRole="switch"
+                  accessibilityLabel={t('editor.enableLabel')}
+                  accessibilityState={{ checked: active }}
+                >
+                  <View style={styles.rowIcon}>
+                    <Icon name="sparkles" size={22} color={colors.text} />
+                  </View>
+                  <Text style={styles.rowLabel}>{t('editor.enableLabel')}</Text>
+                  <View style={[styles.switch, active && styles.switchOn]}>
+                    <View style={[styles.knob, active && styles.knobOn]} />
+                  </View>
+                </Pressable>
+              </View>
+            )}
 
             {/* 删除规则 — editing only; removed from the DOM for a new rule */}
             {rule ? (
@@ -1590,9 +1749,11 @@ export function RuleEditorSheet({
                 ]}
                 onPress={confirmDelete}
                 accessibilityRole="button"
-                accessibilityLabel="删除规则"
+                accessibilityLabel={t('editor.button.deleteRule')}
               >
-                <Text style={styles.deleteText}>删除规则</Text>
+                <Text style={styles.deleteText}>
+                  {t('editor.button.deleteRule')}
+                </Text>
               </Pressable>
             ) : null}
           </ScrollView>
@@ -1606,9 +1767,9 @@ export function RuleEditorSheet({
               ]}
               onPress={handleSave}
               accessibilityRole="button"
-              accessibilityLabel="保存"
+              accessibilityLabel={t('common.save')}
             >
-              <Text style={styles.btnText}>保存</Text>
+              <Text style={styles.btnText}>{t('common.save')}</Text>
             </Pressable>
           </View>
         </Animated.View>
@@ -1769,6 +1930,13 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   triggerLabelOn: { color: colors.accent },
+  triggerState: {
+    color: colors.text3,
+    fontSize: 9,
+    lineHeight: 11,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
 
   /* .day-row ------------------------------------------------------------- */
   dayRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
@@ -1923,6 +2091,14 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     letterSpacing: -0.1,
   },
+  surfaceCopy: { flex: 1, gap: 2 },
+  surfaceLabel: {
+    color: colors.text,
+    fontSize: 16,
+    fontWeight: '600',
+    letterSpacing: -0.1,
+  },
+  surfaceState: { color: colors.text3, fontSize: 12, lineHeight: 16 },
   switch: {
     width: 44,
     height: 27,

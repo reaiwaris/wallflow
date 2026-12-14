@@ -182,12 +182,18 @@ import { FloatingAdd } from '../components/FloatingAdd';
 import ScalePressable from '../components/Pressable/ScalePressable';
 import { RuleEditorSheet } from '../components/RuleEditorSheet';
 import { TopBar } from '../components/TopBar';
-import { tap } from '../services/haptics';
+import { success as successHaptic, tap } from '../services/haptics';
 import {
   localizedRuleDescription,
   localizedRuleName,
   useT,
 } from '../i18n';
+import { resolveParallaxUris } from '../native/parallax';
+import {
+  applyWallpaperDetailed,
+  setParallaxWallpaper,
+} from '../native/wallpaper';
+import { ruleDefaultName, ruleDisplayName } from '../store/ruleEngine';
 import {
   useStore,
   type PlayMode,
@@ -311,6 +317,14 @@ const TILE_BORDER = 2;
  * but as wide as a screen card — screen − 34 (the 17px gutter on each side).
  */
 const FAB_BOTTOM = 64;
+const FAB_SIZE = 56;
+/** The parallax 设为壁纸 action: full-width, 48 high, accent. */
+const PARALLAX_ACTION_H = 48;
+/** 陀螺仪预览 eye: 12px above the action button the rule now shows. */
+const PARALLAX_EYE_BOTTOM = FAB_BOTTOM + PARALLAX_ACTION_H + 12;
+const PARALLAX_EYE_ICON = 26;
+/** The apply status floats 12px above the eye button. */
+const PARALLAX_STATUS_BOTTOM = PARALLAX_EYE_BOTTOM + FAB_SIZE + 12;
 const SELECT_BAR_H = 56;
 const SELECT_BAR_RADIUS = radius.lg;
 const SELECT_BAR_SURFACE = '#1E1D22';
@@ -400,6 +414,124 @@ function BoltGlyph({ size = 22, color }: { size?: number; color?: string }) {
 function clamp(value: number, min: number, max: number): number {
   return value < min ? min : value > max ? max : value;
 }
+
+/** A parallax rule owns its surfaces only after config.target was written. */
+function hasParallaxTarget(rule: Rule): boolean {
+  const target = (rule.config as Record<string, unknown> | undefined)?.target;
+  return target === 'lock' || target === 'home' || target === 'both';
+}
+
+/**
+ * The one photo list a parallax rule shows and applies. The native engine reads
+ * `resolveParallaxUris`, which prefers the lock list and falls back to home, so
+ * the single card edits exactly that list — an empty new rule edits `lock`.
+ */
+function parallaxScreenOf(rule: Rule): Screen {
+  return rule.screens.lock.length > 0 || rule.screens.home.length === 0
+    ? 'lock'
+    : 'home';
+}
+
+function isParallaxTrigger(rule: Rule): boolean {
+  return rule.trigger === 'parallax';
+}
+
+type GlobalWithParallaxGuard = typeof globalThis & {
+  __wallflowParallaxGuard?: boolean;
+};
+
+/**
+ * Keep parallax ownership consistent everywhere, including flows that live
+ * outside this screen (a normal wallpaper from the preview, a rule toggled on
+ * the rules tab). The store has no dedicated "who owns the surfaces" field, so
+ * this listener derives it from rule activation plus the current wallpaper ids:
+ *
+ *   • a normal rule turning on (or a normal wallpaper landing on the current
+ *     surfaces) releases any active parallax rule;
+ *   • a parallax rule turning on turns every other active rule off.
+ *
+ * The listener runs once per JS runtime and never fires during the hydration
+ * pass, where both the rule array and the wallpaper ids change together.
+ */
+function installParallaxOwnershipGuard(): void {
+  const holder = globalThis as GlobalWithParallaxGuard;
+  if (holder.__wallflowParallaxGuard) return;
+  holder.__wallflowParallaxGuard = true;
+
+  let previousRules = useStore.getState().rules;
+  let previousLock = useStore.getState().lockWallpaperId;
+  let previousHome = useStore.getState().homeWallpaperId;
+
+  useStore.subscribe(state => {
+    const currentRules = state.rules;
+    const priorRules = previousRules;
+    const rulesChanged = currentRules !== priorRules;
+    previousRules = currentRules;
+    const surfacesChanged =
+      state.lockWallpaperId !== previousLock ||
+      state.homeWallpaperId !== previousHome;
+    previousLock = state.lockWallpaperId;
+    previousHome = state.homeWallpaperId;
+
+    // A parallax rule with no recorded target cannot own any surface: retire
+    // the stale `active` flag before it can suppress normal rules.
+    const orphanParallax = currentRules.filter(
+      rule =>
+        isParallaxTrigger(rule) && rule.active && !hasParallaxTarget(rule),
+    );
+    if (orphanParallax.length > 0) {
+      const { setRuleActive } = useStore.getState();
+      orphanParallax.forEach(rule => setRuleActive(rule.id, false));
+    }
+
+    const activeParallax = currentRules.filter(
+      rule =>
+        isParallaxTrigger(rule) && rule.active && hasParallaxTarget(rule),
+    );
+    if (activeParallax.length === 0) return;
+
+    // A normal wallpaper written to the current surfaces takes them back.
+    if (surfacesChanged && !rulesChanged) {
+      const { setRuleActive } = useStore.getState();
+      activeParallax.forEach(rule => setRuleActive(rule.id, false));
+      return;
+    }
+
+    const previousNormal = new Set(
+      priorRules
+        .filter(rule => !isParallaxTrigger(rule) && rule.active)
+        .map(rule => rule.id),
+    );
+    const normalBecameActive = currentRules.some(
+      rule =>
+        !isParallaxTrigger(rule) && rule.active && !previousNormal.has(rule.id),
+    );
+    if (normalBecameActive) {
+      const { setRuleActive } = useStore.getState();
+      activeParallax.forEach(rule => setRuleActive(rule.id, false));
+      return;
+    }
+
+    const previousParallax = new Set(
+      priorRules
+        .filter(rule => isParallaxTrigger(rule) && rule.active)
+        .map(rule => rule.id),
+    );
+    const parallaxBecameActive = activeParallax.some(
+      rule => !previousParallax.has(rule.id),
+    );
+    if (parallaxBecameActive) {
+      const { setRuleActive } = useStore.getState();
+      currentRules.forEach(rule => {
+        if (!isParallaxTrigger(rule) && rule.active) {
+          setRuleActive(rule.id, false);
+        }
+      });
+    }
+  });
+}
+
+installParallaxOwnershipGuard();
 
 /*
  * The live rule wording (weekday labels, interval unit, Wi-Fi / Bluetooth
@@ -1313,6 +1445,7 @@ export default function RuleScreen() {
   const moveRuleImage = useStore(state => state.moveRuleImage);
   const addRuleImages = useStore(state => state.addRuleImages);
   const setRuleScreens = useStore(state => state.setRuleScreens);
+  const activateParallaxRule = useStore(state => state.activateParallaxRule);
 
   /**
    * The WebView keeps both group states in the view (`collapsed = { lock:
@@ -1329,6 +1462,10 @@ export default function RuleScreen() {
   const [chosen, setChosen] = useState<string[]>([]);
   /** 长按选择 — which thumbs the bottom action bar is pointing at. */
   const [selection, setSelection] = useState<SelectionState | null>(null);
+  /** A parallax wallpaper write is in flight. */
+  const [applyingParallax, setApplyingParallax] = useState(false);
+  /** i18n key of the last parallax apply result, shown above the eye. */
+  const [parallaxStatus, setParallaxStatus] = useState<string | null>(null);
 
   /**
    * The editor's close motion has to finish even when 删除规则 just removed the
@@ -1411,17 +1548,109 @@ export default function RuleScreen() {
 
   const toggleActive = useCallback(() => {
     // read the fresh rule so the handler never has to be rebuilt
-    const current = useStore.getState().rules.find(item => item.id === ruleId);
+    const state = useStore.getState();
+    const current = state.rules.find(item => item.id === ruleId);
     if (!current) return;
     const hasImages =
       current.screens.lock.length > 0 || current.screens.home.length > 0;
     if (!hasImages) return;
-    setRuleActive(ruleId, !current.active);
+    const nextActive = !current.active;
+
+    /*
+     * The native RuleRunner.applyParallax binds whatever stack is stored in
+     * files/parallax — it does not read the rule's own ids. Mirror the rule's
+     * photos into that stack before the store change pushes the rule, so
+     * enabling a parallax rule actually shows the pictures chosen for it
+     * instead of failing with "no parallax photos stored" (or reusing the
+     * unrelated stack from the standalone 陀螺仪壁纸 page).
+     */
+    if (nextActive && current.trigger === 'parallax') {
+      const uris = resolveParallaxUris(current, state.wallpapers);
+      if (uris.length > 0) void setParallaxWallpaper(uris);
+      // Parallax owns the surface: no other rule may stay active.
+      state.rules.forEach(rule => {
+        if (rule.id !== ruleId && rule.active) {
+          state.setRuleActive(rule.id, false);
+        }
+      });
+    } else if (nextActive) {
+      // A normal rule being enabled releases any parallax ownership.
+      state.rules.forEach(rule => {
+        if (
+          rule.id !== ruleId &&
+          isParallaxTrigger(rule) &&
+          rule.active
+        ) {
+          state.setRuleActive(rule.id, false);
+        }
+      });
+    }
+
+    setRuleActive(ruleId, nextActive);
   }, [ruleId, setRuleActive]);
+
+  /**
+   * 设为壁纸 — apply the rule's stack immediately.
+   *
+   * `setParallaxWallpaper` stores the layers and attempts the direct bind; its
+   * `ok` is the live-bind verdict. When the system refuses that bind, the page
+   * never navigates to system settings: it writes the first photo as a normal
+   * lock + home wallpaper so the change is visible at once, then says the
+   * animated effect still needs one system confirmation. Either successful
+   * write makes this rule the owner (other active rules are switched off).
+   */
+  const applyParallax = useCallback(async () => {
+    if (applyingParallax) return;
+    const state = useStore.getState();
+    const current = state.rules.find(item => item.id === ruleId);
+    if (!current || current.trigger !== 'parallax') return;
+
+    const uris = resolveParallaxUris(current, state.wallpapers);
+    if (uris.length === 0) return;
+
+    tap();
+    setSelection(null);
+    setApplyingParallax(true);
+    setParallaxStatus(null);
+    try {
+      // 1. Always write the still first: the wallpaper visibly changes even on
+      //    an OS that refuses to bind a live wallpaper from an app.
+      let fallback = await applyWallpaperDetailed(uris[0], 'both');
+      if (!fallback.ok) fallback = await applyWallpaperDetailed(uris[0], 'lock');
+      if (!fallback.ok) fallback = await applyWallpaperDetailed(uris[0], 'home');
+
+      // 2. Store the layers and try the direct live-wallpaper bind.
+      const result = await setParallaxWallpaper(uris);
+
+      if (result.ok && !result.needsPick) {
+        successHaptic();
+        activateParallaxRule(ruleId);
+        setParallaxStatus('parallax.statusApplied');
+        return;
+      }
+
+      // 3. Direct bind refused / unavailable: the still is already on screen,
+      //    so report that instead of a bare failure. No system picker is opened.
+      if (!fallback.ok) {
+        setParallaxStatus('parallax.statusFailed');
+        return;
+      }
+      successHaptic();
+      activateParallaxRule(ruleId);
+      setParallaxStatus('parallax.statusNeedsConfirm');
+    } finally {
+      setApplyingParallax(false);
+    }
+  }, [activateParallaxRule, applyingParallax, ruleId]);
 
   const openPreview = useCallback(
     (wallpaperId: string) => navigation.navigate('Preview', { wallpaperId }),
     [navigation],
+  );
+
+  const openParallaxPreview = useCallback(
+    () => navigation.navigate('ParallaxPreview', { ruleId }),
+    [navigation, ruleId],
   );
 
   /**
@@ -1527,6 +1756,13 @@ export default function RuleScreen() {
     setPicker({ step: 'screen' });
   }, []);
 
+  /** The photo strip's add tile uploads straight into that screen's list. */
+  const openAddForScreen = useCallback((screen: Screen) => {
+    setSelection(null);
+    setChosen([]);
+    setPicker({ step: 'library', screens: [screen] });
+  }, []);
+
   const chooseScreen = useCallback((choice: 'lock' | 'home' | 'both') => {
     setChosen([]);
     setPicker({
@@ -1559,8 +1795,17 @@ export default function RuleScreen() {
   const safeBottom = Math.max(insets.bottom, SAFE_BOTTOM_MIN);
 
   const contentStyle = useMemo(
-    () => [styles.content, { paddingBottom: safeBottom + SCROLL_BOTTOM }],
-    [safeBottom],
+    () => [
+      styles.content,
+      {
+        paddingBottom:
+          safeBottom +
+          (shownRule?.trigger === 'parallax'
+            ? PARALLAX_STATUS_BOTTOM + 16
+            : SCROLL_BOTTOM),
+      },
+    ],
+    [safeBottom, shownRule?.trigger],
   );
 
   /* ------------------------------------------------------------- fallback */
@@ -1605,6 +1850,10 @@ export default function RuleScreen() {
   /* ---------------------------------------------------------------- render */
 
   const canEnable = itemsByScreen.lock.length + itemsByScreen.home.length > 0;
+  const isParallax = shownRule.trigger === 'parallax';
+  /** A parallax rule shows/sets ONE stack; every other rule keeps lock + home. */
+  const parallaxScreen = isParallax ? parallaxScreenOf(shownRule) : null;
+  const sections: Screen[] = parallaxScreen ? [parallaxScreen] : SCREENS;
   /**
    * Expanded grid: usable width = screen − 2·17 gutter − 2·14 section padding;
    * four equal cells share it after the three 8px gaps. Flooring keeps the row
@@ -1652,7 +1901,10 @@ export default function RuleScreen() {
         }
         center={
           <Text style={styles.topbarTitle} numberOfLines={1}>
-            {localizedRuleName(shownRule, t)}
+            {isParallax &&
+            ruleDisplayName(shownRule) === ruleDefaultName(shownRule)
+              ? t('rule.name.parallax')
+              : localizedRuleName(shownRule, t)}
           </Text>
         }
         right={
@@ -1681,40 +1933,49 @@ export default function RuleScreen() {
         {/* enable rule — description on a second line, switch at the far right;
             disabled while both screens are empty. The description used to sit
             in a separate `.rules-meta` line above this card; it moved onto the
-            row itself, so that line is gone instead of repeating it. */}
-        <View style={[styles.group, styles.enableGroup]}>
-          <Pressable
-            style={({ pressed }) => [
-              styles.listRow,
-              pressed && canEnable && styles.rowPressed,
-            ]}
-            disabled={!canEnable}
-            onPress={toggleActive}
-            accessibilityRole="switch"
-            accessibilityLabel={t('rule.enableRuleA11y', {
-              desc: localizedRuleDescription(shownRule, t),
-            })}
-            accessibilityState={{
-              checked: shownRule.active,
-              disabled: !canEnable,
-            }}
-          >
-            <View style={styles.rowIcon}>
-              <BoltGlyph color={colors.text} />
-            </View>
-            <View style={styles.enableCopy}>
-              <Text style={styles.listRowLabel}>{t('rule.enableRule')}</Text>
-              {/* derived live from the config: 每 1 分钟切换, 连接「家」时切换 … */}
-              <Text style={styles.enableDesc} numberOfLines={2}>
-                {localizedRuleDescription(shownRule, t)}
-              </Text>
-            </View>
-            <SwitchTrack value={shownRule.active} disabled={!canEnable} />
-          </Pressable>
-        </View>
+            row itself, so that line is gone instead of repeating it.
 
-        {/* 锁屏 / 主屏 — each with its own rotation order and thumb layout */}
-        {SCREENS.map(screen => {
+            A 陀螺仪壁纸 rule has no switch or on/off card at all: 设为壁纸 is
+            the only way to make it live, so nothing above the photo card
+            mentions 已启用 / 未启用. */}
+        {isParallax ? null : (
+          <View style={[styles.group, styles.enableGroup]}>
+            <Pressable
+              style={({ pressed }) => [
+                styles.listRow,
+                pressed && canEnable && styles.rowPressed,
+              ]}
+              disabled={!canEnable}
+              onPress={toggleActive}
+              accessibilityRole="switch"
+              accessibilityLabel={t('rule.enableRuleA11y', {
+                desc: localizedRuleDescription(shownRule, t),
+              })}
+              accessibilityState={{
+                checked: shownRule.active,
+                disabled: !canEnable,
+              }}
+            >
+              <View style={styles.rowIcon}>
+                <BoltGlyph color={colors.text} />
+              </View>
+              <View style={styles.enableCopy}>
+                <Text style={styles.listRowLabel}>{t('rule.enableRule')}</Text>
+                {/* derived live from the config: 每 1 分钟切换, 连接「家」时切换 … */}
+                <Text style={styles.enableDesc} numberOfLines={2}>
+                  {localizedRuleDescription(shownRule, t)}
+                </Text>
+              </View>
+              <SwitchTrack value={shownRule.active} disabled={!canEnable} />
+            </Pressable>
+          </View>
+        )}
+
+        {/* 锁屏 / 主屏 — a normal rule gets both sections; a 陀螺仪壁纸 rule
+            gets ONE card labelled 锁屏 + 主屏 holding its single photo strip
+            (and its one upload area), because Android paints a live wallpaper
+            on both surfaces. */}
+        {sections.map(screen => {
           const items = itemsByScreen[screen];
           // compact (one row, swipe) is the source's initial state
           const compact = collapsed[screen];
@@ -1789,19 +2050,40 @@ export default function RuleScreen() {
             );
           };
 
+          // 陀螺仪壁纸 keeps the photo strip as its upload area: a trailing
+          // add tile (or the empty strip itself) opens the library picker for
+          // this screen, since the bottom slot is now the 设为壁纸 action.
+          const addTile = isParallax ? (
+            <Pressable
+              key={`parallax-add-${screen}`}
+              style={({ pressed }) => [
+                styles.parallaxAddTile,
+                { width: thumbW, height: thumbH },
+                pressed && styles.pressed,
+              ]}
+              onPress={() => openAddForScreen(screen)}
+              accessibilityRole="button"
+              accessibilityLabel={t('rule.addImages')}
+            >
+              <Icon name="add" size={24} color={colors.text2} />
+            </Pressable>
+          ) : null;
+
           return (
             <View key={screen} style={styles.section}>
               <Pressable
                 style={styles.sectionHead}
                 onPress={() => toggleSection(screen)}
                 accessibilityRole="button"
-                accessibilityLabel={`${t(SECTION_TITLE_KEY[screen])}, ${
-                  compact ? t('rule.layout.single') : t('rule.layout.grid')
-                }`}
+                accessibilityLabel={`${
+                  isParallax ? t('rule.screen.both') : t(SECTION_TITLE_KEY[screen])
+                }, ${compact ? t('rule.layout.single') : t('rule.layout.grid')}`}
                 accessibilityState={{ expanded: !compact }}
               >
                 <Text style={styles.sectionTitle}>
-                  {t(SECTION_TITLE_KEY[screen])}
+                  {isParallax
+                    ? t('rule.screen.both')
+                    : t(SECTION_TITLE_KEY[screen])}
                 </Text>
                 <SectionChevron expanded={!compact} />
               </Pressable>
@@ -1841,6 +2123,7 @@ export default function RuleScreen() {
                       contentContainerStyle={styles.thumbs}
                     >
                       {items.map(renderThumb)}
+                      {addTile}
                     </ScrollView>
                   ) : (
                     <ScrollView
@@ -1851,8 +2134,24 @@ export default function RuleScreen() {
                       contentContainerStyle={styles.thumbsExpanded}
                     >
                       {items.map(renderThumb)}
+                      {addTile}
                     </ScrollView>
                   )
+                ) : isParallax ? (
+                  <Pressable
+                    style={({ pressed }) => [
+                      styles.parallaxEmptyAdd,
+                      pressed && styles.rowPressed,
+                    ]}
+                    onPress={() => openAddForScreen(screen)}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('rule.addImages')}
+                  >
+                    <Icon name="add" size={22} color={colors.text2} />
+                    <Text style={styles.parallaxEmptyAddText}>
+                      {t('rule.addImages')}
+                    </Text>
+                  </Pressable>
                 ) : (
                   <Text style={styles.sectionEmpty}>{t('rule.sectionEmpty')}</Text>
                 )}
@@ -1866,6 +2165,43 @@ export default function RuleScreen() {
           bottom, 56 high, radius 16 and #1E1D22, but as wide as a card
           (screen − 34). Its own responder keeps taps on the bar's surface from
           bubbling to the screen's clear-selection press. */}
+      {/* The last apply result: a refused live bind still set the first photo
+          as a still wallpaper, so the line explains the one remaining system
+          confirmation instead of showing 已启用 / 未启用. */}
+      {isParallax && parallaxStatus ? (
+        <View
+          pointerEvents="none"
+          style={[
+            styles.parallaxStatus,
+            { bottom: insets.bottom + PARALLAX_STATUS_BOTTOM },
+          ]}
+        >
+          <Text
+            style={styles.parallaxStatusText}
+            accessibilityLiveRegion="polite"
+            numberOfLines={3}
+          >
+            {t(parallaxStatus)}
+          </Text>
+        </View>
+      ) : null}
+
+      {/* 陀螺仪预览 — only a parallax rule has a live-wallpaper preview to see.
+          Same 56×56 / radius 16 / #1E1D22 / shadow as the FAB, 12px above the
+          full-width 设为壁纸 action. */}
+      {isParallax ? (
+        <ScalePressable
+          style={[styles.parallaxEye, { bottom: insets.bottom + PARALLAX_EYE_BOTTOM }]}
+          onPress={openParallaxPreview}
+          pressedScale={0.92}
+          haptic
+          accessibilityRole="button"
+          accessibilityLabel={t('parallaxPreview.openA11y')}
+        >
+          <Icon name="eye" size={PARALLAX_EYE_ICON} color={colors.text} />
+        </ScalePressable>
+      ) : null}
+
       {selection ? (
         <View
           style={[
@@ -1909,6 +2245,33 @@ export default function RuleScreen() {
             </Text>
           </Pressable>
         </View>
+      ) : isParallax ? (
+        /* The parallax rule's bottom slot: full width (screen − 34), 48 high,
+           accent — the FAB is replaced by the 设为壁纸 action. */
+        <Pressable
+          style={({ pressed }) => [
+            styles.parallaxAction,
+            { bottom: insets.bottom + FAB_BOTTOM },
+            (!canEnable || applyingParallax) && styles.parallaxActionDisabled,
+            pressed &&
+              canEnable &&
+              !applyingParallax &&
+              styles.parallaxActionPressed,
+          ]}
+          disabled={!canEnable || applyingParallax}
+          onPress={() => {
+            void applyParallax();
+          }}
+          accessibilityRole="button"
+          accessibilityLabel={t('parallax.applyWallpaper')}
+          accessibilityState={{ disabled: !canEnable || applyingParallax }}
+        >
+          <Text style={styles.parallaxActionText}>
+            {applyingParallax
+              ? t('parallax.applying')
+              : t('parallax.applyWallpaper')}
+          </Text>
+        </Pressable>
       ) : (
         /* .fab — append images to this rule; the tab bar's plus, floated */
         <FloatingAdd
@@ -2001,6 +2364,7 @@ const styles = StyleSheet.create({
     backgroundColor: colors.line,
   },
   rowPressed: { backgroundColor: 'rgba(255,255,255,0.04)' },
+  pressed: { transform: [{ scale: 0.97 }] },
   rowIcon: {
     width: 21,
     height: 21,
@@ -2180,9 +2544,88 @@ const styles = StyleSheet.create({
     paddingBottom: 14,
     paddingHorizontal: 2,
   },
+  /** The parallax strip's trailing upload tile, same size as a thumb. */
+  parallaxAddTile: {
+    borderRadius: THUMB_RADIUS,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    borderColor: colors.line,
+    backgroundColor: colors.surface3,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  /** An empty parallax strip is itself the upload area. */
+  parallaxEmptyAdd: {
+    height: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderRadius: radius.sm,
+    backgroundColor: colors.surface3,
+  },
+  parallaxEmptyAddText: {
+    color: colors.text2,
+    fontSize: 13,
+    fontWeight: '600',
+  },
 
   /* .fab — not styled here: <FloatingAdd> (src/components/FloatingAdd.tsx)
      carries the disc and its position, and PoolsScreen renders the same one. */
+
+  /* 设为壁纸 — full width (screen − 34), 48 high, accent; replaces the FAB. */
+  parallaxAction: {
+    position: 'absolute',
+    left: GUTTER,
+    right: GUTTER,
+    height: PARALLAX_ACTION_H,
+    borderRadius: radius.lg,
+    backgroundColor: colors.accent,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...SELECT_BAR_SHADOW,
+  },
+  parallaxActionDisabled: { opacity: 0.45 },
+  parallaxActionPressed: { transform: [{ scale: 0.98 }] },
+  parallaxActionText: {
+    color: '#FFFFFF',
+    fontSize: 15,
+    fontWeight: '700',
+  },
+
+  /* 设为壁纸 status — one line above the eye, explaining the remaining
+     system confirmation after a refused live bind. */
+  parallaxStatus: {
+    position: 'absolute',
+    left: GUTTER,
+    right: GUTTER,
+    paddingVertical: 9,
+    paddingHorizontal: 14,
+    borderRadius: 999,
+    backgroundColor: 'rgba(30,29,34,0.96)',
+    alignItems: 'center',
+    zIndex: 5,
+  },
+  parallaxStatusText: {
+    color: colors.text2,
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 17,
+    textAlign: 'center',
+  },
+
+  /* 陀螺仪预览 — the FAB's disc, floated 12px above the action, eye only. */
+  parallaxEye: {
+    position: 'absolute',
+    right: GUTTER,
+    width: FAB_SIZE,
+    height: FAB_SIZE,
+    borderRadius: radius.lg,
+    backgroundColor: '#1E1D22',
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...SELECT_BAR_SHADOW,
+  },
 
   /* 长按选择 action bar — the FAB's slot, widened to a card ----------------- */
   selectBar: {

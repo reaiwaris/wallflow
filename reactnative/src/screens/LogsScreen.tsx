@@ -1,36 +1,42 @@
 import React, { useEffect, useState } from 'react';
 import { FlatList, StyleSheet, Text, View } from 'react-native';
 
+import { useT, type TFunction } from '../i18n';
 import { readLog, subscribeLog, type LogEntry } from '../services/scheduler';
 import { colors, radius, space } from '../theme';
 
-const kindLabel: Record<LogEntry['kind'], string> = {
-  rule: '规则触发',
-  manual: '手动执行',
-  skipped: '已跳过',
+const KIND_LABEL_KEY: Record<LogEntry['kind'], string> = {
+  rule: 'logs.kind.rule',
+  manual: 'logs.kind.manual',
+  skipped: 'logs.kind.skipped',
 };
 
-function relative(at: number): string {
+function relative(at: number, t: TFunction): string {
   const diff = Date.now() - at;
-  if (diff < 60_000) return '刚刚';
-  if (diff < 3_600_000) return `${Math.floor(diff / 60_000)} 分钟前`;
-  if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)} 小时前`;
-  return `${Math.floor(diff / 86_400_000)} 天前`;
+  if (diff < 60_000) return t('rules.time.justNow');
+  if (diff < 3_600_000) {
+    return t('rules.time.minutesAgo', { count: Math.floor(diff / 60_000) });
+  }
+  if (diff < 86_400_000) {
+    return t('rules.time.hoursAgo', { count: Math.floor(diff / 3_600_000) });
+  }
+  return t('rules.time.daysAgo', { count: Math.floor(diff / 86_400_000) });
 }
 
 export default function LogsScreen() {
+  const t = useT();
   const [entries, setEntries] = useState<LogEntry[]>(readLog());
 
   useEffect(() => subscribeLog(() => setEntries([...readLog()])), []);
 
   return (
     <View style={styles.root}>
-      <Text style={styles.title}>执行记录</Text>
+      <Text style={styles.title}>{t('rules.logs')}</Text>
 
       {entries.length === 0 ? (
         <View style={styles.empty}>
-          <Text style={styles.emptyText}>还没有执行记录</Text>
-          <Text style={styles.emptyHint}>规则触发或手动执行后会出现在这里</Text>
+          <Text style={styles.emptyText}>{t('logs.emptyTitle')}</Text>
+          <Text style={styles.emptyHint}>{t('logs.emptyHint')}</Text>
         </View>
       ) : (
         <FlatList
@@ -43,9 +49,11 @@ export default function LogsScreen() {
                 <Text style={styles.rowTitle} numberOfLines={1}>
                   {item.text}
                 </Text>
-                <Text style={styles.rowKind}>{kindLabel[item.kind]}</Text>
+                <Text style={styles.rowKind}>
+                  {t(KIND_LABEL_KEY[item.kind])}
+                </Text>
               </View>
-              <Text style={styles.rowTime}>{relative(item.at)}</Text>
+              <Text style={styles.rowTime}>{relative(item.at, t)}</Text>
             </View>
           )}
         />

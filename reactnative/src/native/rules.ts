@@ -260,6 +260,9 @@ const TRIGGERS: readonly ScheduledTrigger[] = [
   'wifi',
   'unlock',
   'sunrise',
+  // 光栅壁纸 is event driven, not scheduled, but a native scheduled-rule report
+  // that includes one must still be recognised instead of losing its trigger.
+  'parallax',
 ];
 
 /** A native payload's `trigger` field → a known trigger, or undefined. */

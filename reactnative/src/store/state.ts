@@ -200,7 +200,28 @@ type Actions = {
   removeWallpaper: (id: string) => void;
   toggleFavorite: (id: string) => void;
   setCurrent: (id: string, screen: 'lock' | 'home' | 'both') => void;
+  /**
+   * Turn every active `parallax` rule off. Used when a normal still wallpaper
+   * is applied: the focus rule for a still image is the still image, so leaving
+   * the parallax rule active would let the next rule push bind the live
+   * wallpaper over it again.
+   */
+  deactivateParallaxRules: () => void;
   setRuleActive: (id: string, active: boolean) => void;
+  /**
+   * Make one `parallax` rule the live-wallpaper owner after a successful set:
+   * write `config.target: 'both'`, switch every other active rule off, and
+   * point the current ids at its first photo so the home card and the next
+   * preview show what was just applied.
+   */
+  activateParallaxRule: (id: string) => void;
+  /**
+   * Point the current-wallpaper ids at a parallax rule's first photo without
+   * counting as a normal still-wallpaper apply (and therefore without
+   * deactivating the rule). The home card thumbnail and the next preview read
+   * these ids.
+   */
+  showParallaxCurrent: (ruleId: string) => void;
   addRuleImages: (ruleId: string, screen: Screen, ids: string[]) => void;
   moveRuleImage: (ruleId: string, screen: Screen, from: number, to: number) => void;
 
@@ -245,6 +266,27 @@ function normalizeLanguagePreference(value: unknown): LanguagePreference {
 function makeId(prefix: string): string {
   idSequence += 1;
   return `${prefix}-${Date.now().toString(36)}-${idSequence.toString(36)}`;
+}
+
+/**
+ * A parallax rule's first live photo, in the same lock-then-home order
+ * `resolveParallaxUris` uses for the native layer stack.
+ */
+function firstParallaxPhotoId(
+  rule: Rule,
+  wallpapers: readonly Wallpaper[]
+): string | null {
+  const known = new Set(wallpapers.map((wallpaper) => wallpaper.id));
+  const ids = rule.screens.lock.length > 0 ? rule.screens.lock : rule.screens.home;
+  return ids.find((id) => known.has(id)) ?? null;
+}
+
+/** Every active parallax rule off; the same array when nothing changed. */
+function withoutActiveParallax(rules: Rule[]): Rule[] {
+  if (!rules.some((rule) => rule.active && rule.trigger === 'parallax')) return rules;
+  return rules.map((rule) =>
+    rule.active && rule.trigger === 'parallax' ? { ...rule, active: false } : rule
+  );
 }
 
 /** `select.poolItems(poolId)` resolved to live wallpaper ids, in album order. */
@@ -312,12 +354,73 @@ export const useStore = create<State & Actions>()(
         set((state) => ({
           homeWallpaperId: screen === 'lock' ? state.homeWallpaperId : id,
           lockWallpaperId: screen === 'home' ? state.lockWallpaperId : id,
+          // A normal image just replaced whatever was on the screen, so a
+          // parallax rule that was driving the surface is no longer the
+          // current wallpaper and must not keep being re-applied.
+          rules: withoutActiveParallax(state.rules),
         })),
 
+      deactivateParallaxRules: () =>
+        set((state) => {
+          const rules = withoutActiveParallax(state.rules);
+          return rules === state.rules ? {} : { rules };
+        }),
+
       setRuleActive: (id, active) =>
-        set((state) => ({
-          rules: state.rules.map((rule) => (rule.id === id ? { ...rule, active } : rule)),
-        })),
+        set((state) => {
+          const target = state.rules.find((rule) => rule.id === id);
+          const rules = state.rules.map((rule) =>
+            rule.id === id ? { ...rule, active } : rule
+          );
+          if (!active || !target || target.trigger !== 'parallax') return { rules };
+          const first = firstParallaxPhotoId(target, state.wallpapers);
+          if (!first) return { rules };
+          return {
+            rules,
+            homeWallpaperId: first,
+            // Android paints one live wallpaper on both surfaces; mirror the
+            // lock id only when the rule actually chose lock-screen images.
+            lockWallpaperId:
+              target.screens.lock.length > 0 ? first : state.lockWallpaperId,
+          };
+        }),
+
+      activateParallaxRule: (id) =>
+        set((state) => {
+          const target = state.rules.find((rule) => rule.id === id);
+          if (!target || target.trigger !== 'parallax') return {};
+          const first = firstParallaxPhotoId(target, state.wallpapers);
+          const rules = state.rules.map((rule) => {
+            if (rule.id === id) {
+              return {
+                ...rule,
+                config: { ...(rule.config ?? {}), target: 'both' },
+                active: true,
+              };
+            }
+            return rule.active ? { ...rule, active: false } : rule;
+          });
+          if (!first) return { rules };
+          return {
+            rules,
+            homeWallpaperId: first,
+            lockWallpaperId:
+              target.screens.lock.length > 0 ? first : state.lockWallpaperId,
+          };
+        }),
+
+      showParallaxCurrent: (ruleId) =>
+        set((state) => {
+          const rule = state.rules.find((item) => item.id === ruleId);
+          if (!rule || rule.trigger !== 'parallax') return {};
+          const first = firstParallaxPhotoId(rule, state.wallpapers);
+          if (!first) return {};
+          return {
+            homeWallpaperId: first,
+            lockWallpaperId:
+              rule.screens.lock.length > 0 ? first : state.lockWallpaperId,
+          };
+        }),
 
       addRuleImages: (ruleId, screen, ids) =>
         set((state) => ({
@@ -372,6 +475,10 @@ export const useStore = create<State & Actions>()(
         set({
           homeWallpaperId: chosen,
           lockWallpaperId: chosen,
+          // Album shuffle applies a normal still image, so it has the same
+          // effect as setCurrent: an active parallax rule stops driving the
+          // wallpaper instead of being re-bound over the chosen image.
+          rules: withoutActiveParallax(state.rules),
           cursors: { ...state.cursors, [cursorKey]: index },
         });
         return chosen;

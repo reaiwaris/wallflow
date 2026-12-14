@@ -14,6 +14,7 @@ import ChevronLeftIcon from '../assets/icons/mingcute-left-line.svg';
 import ChevronRightIcon from '../assets/icons/mingcute-right-line.svg';
 import ClockIcon from '../assets/icons/mingcute-time-fill.svg';
 import FlagIcon from '../assets/icons/mingcute-flag-1-fill.svg';
+import EyeIcon from '../assets/icons/mingcute-eye-fill.svg';
 import FolderIcon from '../assets/icons/mingcute-folder-fill.svg';
 import HeartIcon from '../assets/icons/mingcute-heart-fill.svg';
 import ImageIcon from '../assets/icons/mingcute-pic-2-fill.svg';
@@ -50,6 +51,7 @@ export const icons = {
   chevronLeft: ChevronLeftIcon,
   chevronRight: ChevronRightIcon,
   clock: ClockIcon,
+  eye: EyeIcon,
   flag: FlagIcon,
   folder: FolderIcon,
   heart: HeartIcon,

@@ -148,6 +148,12 @@ export function readLog(): LogEntry[] {
 function handleNativeApplied(event: WallpaperAppliedEvent): void {
   const state = useStore.getState();
 
+  // A still wallpaper actually reached the surface. The 光栅 live wallpaper is
+  // no longer what is playing, so the parallax rule must not stay active and be
+  // re-pushed over the new image. Do this before the id lookup so an apply of
+  // an image this store no longer knows still ends the parallax rule.
+  state.deactivateParallaxRules();
+
   // A write can arrive for an image this store has not hydrated (or has
   // deleted): never point the card at an id that would render nothing.
   const wallpaper = state.wallpapers.find((entry) => entry.id === event.imageId);
@@ -706,6 +712,23 @@ function syncBackgroundService(rules: readonly Rule[]): void {
   }
 }
 
+/**
+ * A parallax rule applies a live wallpaper, not one of its still images, so
+ * nothing in the normal rotation path moves the "current" ids for it. Mirror
+ * its first photo into the store whenever the rule is (or becomes) active:
+ * that is what the home card thumbnail and the next preview read.
+ *
+ * This is intentionally not `setCurrent`: that action means a normal still
+ * image was applied and switches active parallax rules off.
+ */
+function syncParallaxCurrent(): void {
+  const state = useStore.getState();
+  const rule = state.rules.find(
+    (entry) => entry.active && entry.trigger === 'parallax'
+  );
+  if (rule) state.showParallaxCurrent(rule.id);
+}
+
 export function startScheduler(): () => void {
   stopScheduler();
 
@@ -755,9 +778,17 @@ export function startScheduler(): () => void {
     const signature = JSON.stringify(state.rules);
     if (signature === lastRuleSignature) return;
     lastRuleSignature = signature;
+    // A newly enabled (or edited) parallax rule must move the current photo
+    // before the native push applies its live wallpaper.
+    syncParallaxCurrent();
     resync({ report: true });
     syncBackgroundService(state.rules);
   });
+
+  // A persisted active parallax rule may predate the current ids being kept in
+  // step (or this is a cold start after a native apply): mirror its first photo
+  // before the native push runs.
+  syncParallaxCurrent();
 
   // Arm everything the store already had as the app comes up: this is the "push
   // on every app start" that makes the native schedule match the UI. It also

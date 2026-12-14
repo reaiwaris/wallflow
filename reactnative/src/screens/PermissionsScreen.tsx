@@ -604,21 +604,21 @@ type DeviceInfo = {
  */
 const OEM_PROFILES: readonly {
   readonly match: RegExp;
-  readonly name: string;
+  readonly nameKey: string;
   readonly rom: string;
 }[] = [
-  { match: /xiaomi|redmi|poco/i, name: '小米', rom: 'HyperOS / MIUI' },
-  { match: /huawei/i, name: '华为', rom: 'HarmonyOS' },
-  { match: /honor/i, name: '荣耀', rom: 'MagicOS' },
-  { match: /oppo/i, name: 'OPPO', rom: 'ColorOS' },
-  { match: /realme/i, name: 'realme', rom: 'realme UI' },
-  { match: /oneplus|one plus/i, name: '一加', rom: 'OxygenOS' },
-  { match: /vivo|iqoo/i, name: 'vivo', rom: 'OriginOS' },
-  { match: /samsung/i, name: '三星', rom: 'One UI' },
-  { match: /google/i, name: 'Google', rom: 'Pixel' },
-  { match: /motorola|moto/i, name: '摩托罗拉', rom: 'My UX' },
-  { match: /meizu/i, name: '魅族', rom: 'Flyme' },
-  { match: /sony/i, name: '索尼', rom: 'Xperia' },
+  { match: /xiaomi|redmi|poco/i, nameKey: 'permissions.oem.xiaomi', rom: 'HyperOS / MIUI' },
+  { match: /huawei/i, nameKey: 'permissions.oem.huawei', rom: 'HarmonyOS' },
+  { match: /honor/i, nameKey: 'permissions.oem.honor', rom: 'MagicOS' },
+  { match: /oppo/i, nameKey: 'permissions.oem.oppo', rom: 'ColorOS' },
+  { match: /realme/i, nameKey: 'permissions.oem.realme', rom: 'realme UI' },
+  { match: /oneplus|one plus/i, nameKey: 'permissions.oem.oneplus', rom: 'OxygenOS' },
+  { match: /vivo|iqoo/i, nameKey: 'permissions.oem.vivo', rom: 'OriginOS' },
+  { match: /samsung/i, nameKey: 'permissions.oem.samsung', rom: 'One UI' },
+  { match: /google/i, nameKey: 'permissions.oem.google', rom: 'Pixel' },
+  { match: /motorola|moto/i, nameKey: 'permissions.oem.motorola', rom: 'My UX' },
+  { match: /meizu/i, nameKey: 'permissions.oem.meizu', rom: 'Flyme' },
+  { match: /sony/i, nameKey: 'permissions.oem.sony', rom: 'Xperia' },
 ];
 
 /**
@@ -643,10 +643,9 @@ function readDeviceInfo(t: TFunction): DeviceInfo {
   const brand = Platform.constants.Brand || '';
   const reported = `${manufacturer} ${brand}`;
   const profile = OEM_PROFILES.find(entry => entry.match.test(reported));
-  // TODO(i18n): OEM display names (小米 / 华为 / …) are proper nouns kept in the
-  // module table; localize them if the OEM label should switch too.
+  // OEM display names are proper nouns, localized through the dictionaries.
   const oem = profile
-    ? `${profile.name} · ${profile.rom}`
+    ? `${t(profile.nameKey)} · ${profile.rom}`
     : brand || manufacturer || t('permissions.unknown');
 
   return { api, oem };

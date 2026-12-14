@@ -23,6 +23,14 @@ import android.os.SystemClock
 import android.service.wallpaper.WallpaperService
 import android.util.Log
 import android.view.SurfaceHolder
+import java.lang.reflect.InvocationTargetException
+import java.lang.reflect.Method
+import com.facebook.react.bridge.Arguments
+import com.facebook.react.bridge.Promise
+import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.ReactContextBaseJavaModule
+import com.facebook.react.bridge.ReactMethod
+import com.facebook.react.modules.core.DeviceEventManagerModule
 import org.json.JSONArray
 import java.io.File
 import java.io.FileInputStream
@@ -34,6 +42,144 @@ import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
+
+/**
+ * The one reflection path that asks the OS to bind a live wallpaper
+ * **programmatically** — `WallpaperManager.setWallpaperComponent(ComponentName)`
+ * — shared by [ParallaxWallpaperService.selectDirectly] and
+ * [WallpaperModule.bindLiveWallpaperDirectly] / [WallpaperModule.canBindLiveDirectly].
+ *
+ * Why reflection, and why it is often impossible
+ * ---------------------------------------------
+ * `setWallpaperComponent` is not in the public SDK (`android.jar` of API 37 has
+ * no such method), so it can only be looked up reflectively. Even when the
+ * lookup succeeds, the platform enforces the `SET_WALLPAPER_COMPONENT`
+ * permission — `protectionLevel` `signature|privileged` — and hides the method
+ * from non-SDK interface access on modern Android releases. A normal
+ * third-party app therefore usually gets `NoSuchMethodException`,
+ * `SecurityException` or `InvocationTargetException`; in that case the direct
+ * bind is **impossible on this device**, and the only working route is the
+ * system live-wallpaper picker (`ACTION_CHANGE_LIVE_WALLPAPER`), which the
+ * caller opens when the apply answer reports `needsPick = true`.
+ *
+ * `canBindDirectly` reports the reflection lookup (so JS can decide the UX up
+ * front); `bind` returns `false` on every refusal instead of throwing. Neither
+ * method ever lets a `Throwable` escape — every failure is logged under the
+ * `WallflowLive` tag.
+ */
+internal object LiveWallpaperBinder {
+
+    /** The hidden method that selects a [WallpaperService] without the picker. */
+    private const val METHOD_NAME = "setWallpaperComponent"
+
+    /**
+     * Looks the hidden method up, first as a public method, then as a declared
+     * method (an OEM build may narrow its visibility). A hidden-API restriction
+     * is reported as [NoSuchMethodException] by the platform and simply means
+     * the direct bind is unavailable here.
+     */
+    private fun method(manager: WallpaperManager): Method? {
+        return try {
+            manager.javaClass.getMethod(METHOD_NAME, ComponentName::class.java)
+        } catch (error: NoSuchMethodException) {
+            Log.w(
+                "WallflowLive",
+                "public $METHOD_NAME(ComponentName) is unavailable; trying the declared method",
+                error
+            )
+            try {
+                manager.javaClass.getDeclaredMethod(METHOD_NAME, ComponentName::class.java)
+                    .apply { isAccessible = true }
+            } catch (fallback: Throwable) {
+                // Expected on stock Android: hidden API + signature-only
+                // permission. The caller must use the system picker instead.
+                Log.w(
+                    "WallflowLive",
+                    "$METHOD_NAME(ComponentName) cannot be reached on this device; " +
+                        "the system live-wallpaper picker is required",
+                    fallback
+                )
+                null
+            }
+        } catch (error: Throwable) {
+            Log.w("WallflowLive", "could not inspect $METHOD_NAME(ComponentName)", error)
+            null
+        }
+    }
+
+    /**
+     * Whether the hidden method exists / is reachable through reflection on
+     * this device. `true` means the direct bind is worth trying; it is not a
+     * guarantee, because the actual invocation can still be refused with
+     * `SecurityException` when the signature permission is not granted.
+     */
+    fun canBindDirectly(context: Context): Boolean {
+        return try {
+            val manager = WallpaperManager.getInstance(context)
+            method(manager) != null
+        } catch (error: Throwable) {
+            Log.w("WallflowLive", "could not check the direct-bind API", error)
+            false
+        }
+    }
+
+    /**
+     * Asks the OS to bind [component] itself, without opening the system
+     * picker. Returns `true` only when the reflective invocation returned
+     * normally. Every refusal — missing hidden method, denied
+     * `SET_WALLPAPER_COMPONENT`, invocation failure, an OEM rejecting the
+     * component — logs and returns `false`, which is the caller's signal to
+     * fall back to the picker intent / report `needsPick`.
+     */
+    fun bind(context: Context, component: ComponentName): Boolean {
+        return try {
+            val manager = WallpaperManager.getInstance(context)
+            val binder = method(manager)
+            if (binder == null) {
+                Log.w(
+                    "WallflowLive",
+                    "no direct-bind method; reporting needsPick / falling back to the system picker"
+                )
+                return false
+            }
+            binder.invoke(manager, component)
+            Log.i("WallflowLive", "bound the live wallpaper directly: $component")
+            true
+        } catch (error: SecurityException) {
+            Log.w(
+                "WallflowLive",
+                "setWallpaperComponent denied (SET_WALLPAPER_COMPONENT); " +
+                    "reporting needsPick / falling back to the system picker",
+                error
+            )
+            false
+        } catch (error: InvocationTargetException) {
+            Log.w(
+                "WallflowLive",
+                "setWallpaperComponent threw ${error.targetException}; " +
+                    "reporting needsPick / falling back to the system picker",
+                error
+            )
+            false
+        } catch (error: IllegalArgumentException) {
+            Log.w(
+                "WallflowLive",
+                "setWallpaperComponent rejected the component; " +
+                    "reporting needsPick / falling back to the system picker",
+                error
+            )
+            false
+        } catch (error: Throwable) {
+            Log.w(
+                "WallflowLive",
+                "setWallpaperComponent failed; reporting needsPick / falling back to the system picker",
+                error
+            )
+            WallflowCrashLog.record(context, error, "LiveWallpaperBinder.bind")
+            false
+        }
+    }
+}
 
 /**
  * vivo-style 光栅 — a **gyroscope parallax** live wallpaper, offered by the app as
@@ -48,11 +194,14 @@ import kotlin.math.sqrt
  * **both** the home and the lock screen — so the app presents this engine as its
  * lock-screen wallpaper and says so in the UI.
  *
- * It is selected **without any system panel**: [WallpaperModule] and
+ * It is **preferably** selected without any system panel: [WallpaperModule] and
  * [RuleRunner] call [selectDirectly], which asks `WallpaperManager` to bind the
- * component itself. When the OS refuses that call the currently set wallpaper is
- * left untouched and the failure is logged; the user is never navigated into the
- * live-wallpaper picker by an apply.
+ * component itself through the hidden `setWallpaperComponent` API. That call is
+ * refused on most devices (hidden API + the signature-only
+ * `SET_WALLPAPER_COMPONENT` permission, see [LiveWallpaperBinder]); the failure
+ * is logged, the currently set wallpaper is left untouched, and an interactive
+ * apply reports `needsPick = true` so JS opens the system live-wallpaper picker
+ * (`ACTION_CHANGE_LIVE_WALLPAPER`) as the fallback.
  *
  * Input
  * -----
@@ -62,20 +211,24 @@ import kotlin.math.sqrt
  * set it, a `content://` grant can be revoked and a dev build's Metro url dies
  * with the dev server, so the engine only ever reads private files.
  *
- * Rendering — a page flip, not a dissolve
+ * Rendering — a slow, reversible dissolve
  * ---------------------------------------
- * The selected photos form a **pager** whose float position `p` follows the
- * phone's lateral tilt. The fractional part of `p` is the progress of one page
- * flip: the outgoing photo slides out to one side while the incoming photo
- * enters from the other, and both are translated by the *same* amount, so the
- * pair reads as one sheet replacing another instead of a cross-dissolve. A page
- * step is eased with `3p² − 2p³` — it leaves and arrives at rest, never
- * overshoots, and therefore settles without a rubber band. Every photo is
- * clipped to its own screen-wide page, so two photos can never be painted on
- * top of each other. Both are centre-cropped to the surface. The end wraps back
- * to the first photo, so the selected images loop. At most two bitmaps are
- * painted per frame (only one while a page sits still), and the draw loop
- * allocates nothing.
+ * The selected photos form a **loop** whose float position `p` follows the
+ * phone's lateral tilt. The integer part of `p` is the base photo and its
+ * fractional part is the progress of one step toward the *next* photo: the
+ * base stays opaque and the next photo fades in over it with `p*p*(3-2p)`.
+ * Because the fractional part always blends base -> next, reversing the tilt
+ * simply eases the same pair back — there is no snap-back or page switch. A
+ * step is eased with the same smoothstep over the whole interval, so it leaves
+ * and arrives at rest, never overshoots, and settles without a rubber band.
+ * The sensor target is mapped with [ANGLE_PER_PHOTO_DEGREES] (~30°) of tilt per
+ * photo, and the *drawn* position is low-passed toward that target every frame
+ * ([POSITION_SMOOTHING_ALPHA]) so a quick tilt glides instead of jumping. Both
+ * photos are centre-covered to the surface. The end wraps back to the first
+ * photo, so the selected images loop. At most two bitmaps are painted per frame
+ * (only one while a photo sits still), and the draw loop allocates nothing. If
+ * a bitmap was recycled, the whole frame is skipped rather than drawn or
+ * allowed to crash.
  *
  * Sensor
  * ------
@@ -85,17 +238,18 @@ import kotlin.math.sqrt
  * pulled back to that gravity-derived angle, so the mapping is absolute (a held
  * tilt keeps its photo and returning to an earlier tilt returns to its photo)
  * instead of accumulating gyro drift. One photo is
- * [ANGLE_PER_PHOTO_DEGREES] (~18°) of lateral tilt, with a
- * [TILT_DEAD_ZONE_DEGREES] (3°) dead zone around the resting pose. A device
+ * [ANGLE_PER_PHOTO_DEGREES] (~30°) of lateral tilt, with a
+ * [TILT_DEAD_ZONE_DEGREES] (2°) dead zone around the resting pose. A device
  * without a gyroscope still gets the absolute gravity-angle mapping; a device
  * without an accelerometer falls back to the integrated gyro angle. Redraws are
  * throttled to [FRAME_INTERVAL_MS].
  *
- * Lifecycle: sensors are registered only while the wallpaper is visible,
- * bitmaps are decoded on surface creation and recycled on surface destruction /
- * engine destruction (the system hides and frees the wallpaper surface often), and
- * every step is logged under [TAG] (`WallflowParallax`) together with the
- * measured sensor rate.
+ * Lifecycle: sensors are registered only while the wallpaper is visible. The
+ * decoded layers are the prepared-bitmap cache: they are kept when the surface
+ * is destroyed (the common screen-off / lock transition) and reused by the
+ * next surface creation without a decode, and are recycled only when the stack
+ * changes or the engine is destroyed. Every step is logged under [TAG]
+ * (`WallflowParallax`) together with the measured sensor rate.
  */
 class ParallaxWallpaperService : WallpaperService() {
 
@@ -220,9 +374,16 @@ class ParallaxWallpaperService : WallpaperService() {
         private var baseTiltAngle = Float.NaN
 
         /**
-         * The pager position in `[0, layerCount)`: its integer part is the photo
-         * filling the screen, its fraction the progress of the page flip towards
-         * the next photo.
+         * The pager position the sensors currently ask for, wrapped into
+         * `[0, layerCount)`. [position] eases toward it on every frame.
+         */
+        private var targetPosition = 0f
+
+        /**
+         * The pager position actually drawn, wrapped into `[0, layerCount)`:
+         * its integer part is the base photo and its fraction the dissolve
+         * progress toward the next photo. It lags [targetPosition] through the
+         * per-frame low-pass in [advancePosition].
          */
         private var position = 0f
 
@@ -351,10 +512,11 @@ class ParallaxWallpaperService : WallpaperService() {
                 handler.removeCallbacks(drawRunnable)
                 drawPosted = false
                 stopSensors()
-                // The system destroys this surface whenever the launcher is hidden
-                // or another wallpaper is picked: holding six full-screen bitmaps
-                // afterwards would be pure waste.
-                releaseLayers()
+                // Keep the decoded layers: the system destroys this surface on
+                // the screen-off / lock transition, and the next
+                // onSurfaceCreated must paint the same photos immediately
+                // instead of decoding them again. The cached bitmap is released
+                // by loadLayers on a stack change and by engine onDestroy.
                 resetSensorState()
             }
         }
@@ -562,10 +724,14 @@ class ParallaxWallpaperService : WallpaperService() {
                     else -> return@guarded
                 }
 
-                // Skip the surface lock when the page has not moved a visible
-                // amount: a still phone must not redraw at 50 fps.
-                val delta = abs(position - renderedPosition)
-                if (renderedPosition.isNaN() || delta > DRAW_EPSILON_POSITION) requestDraw()
+                // Skip the surface lock when the sensor target is already within
+                // a visible-amount of the drawn position: a still phone must
+                // not redraw at 50 fps.
+                if (renderedPosition.isNaN() ||
+                    abs(positionDelta()) > DRAW_EPSILON_POSITION
+                ) {
+                    requestDraw()
+                }
             }
         }
 
@@ -650,10 +816,11 @@ class ParallaxWallpaperService : WallpaperService() {
         }
 
         /**
-         * Rewrites [position] from the fused tilt. The position is absolute in
-         * the current sensor session (a held angle does not creep) and wraps
-         * into `[0, layerCount)`, so returning to an earlier angle shows the
-         * same photo and the sequence loops.
+         * Rewrites [targetPosition] from the fused tilt. The position is
+         * absolute in the current sensor session (a held angle does not creep)
+         * and wraps into `[0, layerCount)`, so returning to an earlier angle
+         * shows the same photo and the sequence loops. The drawn [position]
+         * follows this target smoothly in [advancePosition].
          */
         private fun updatePositionFromTilt() {
             val count = layers.size
@@ -662,11 +829,51 @@ class ParallaxWallpaperService : WallpaperService() {
                 if (baseTiltAngle.isNaN()) tiltAngle else tiltAngle - baseTiltAngle
             var next = photosForTilt(relative) % count.toFloat()
             if (next < 0f) next += count
-            position = next
+            targetPosition = next
         }
 
         /**
-         * Clears the sensor filters and timing. The current pager photo is
+         * Signed distance from the drawn [position] to [targetPosition] along
+         * the shortest path around the photo loop. Going through the wrap this
+         * way keeps a tilt that crosses the last -> first boundary from easing
+         * through every photo in between; the direction is preserved, so the
+         * dissolve can be reversed at any point.
+         */
+        private fun positionDelta(): Float {
+            val count = layers.size
+            if (count <= 0) return 0f
+            val countF = count.toFloat()
+            var delta = targetPosition - position
+            while (delta > countF / 2f) delta -= countF
+            while (delta < -countF / 2f) delta += countF
+            return delta
+        }
+
+        /**
+         * Moves the drawn [position] one frame toward [targetPosition]:
+         * `position = lerp(position, target, POSITION_SMOOTHING_ALPHA)`.
+         * Wrapping back into `[0, layerCount)` after the step keeps the draw
+         * code's base/fraction split valid while still allowing motion in both
+         * directions (the fractional part always blends base -> next).
+         */
+        private fun advancePosition() {
+            val count = layers.size
+            if (count <= 0) return
+            val delta = positionDelta()
+            if (delta == 0f) return
+            val countF = count.toFloat()
+            var next = position + delta * POSITION_SMOOTHING_ALPHA
+            next %= countF
+            if (next < 0f) next += countF
+            position = next
+        }
+
+        /** Whether the drawn position still has to catch up with the target. */
+        private fun positionSmoothingPending(): Boolean =
+            layers.isNotEmpty() && abs(positionDelta()) > DRAW_EPSILON_POSITION
+
+        /**
+         * Clears the sensor filters and timing. The current pager target is
          * kept: the fused angle is re-anchored to it, so hiding and showing the
          * wallpaper resumes on the same photo.
          */
@@ -677,13 +884,14 @@ class ParallaxWallpaperService : WallpaperService() {
             rateWindowStart = 0L
             renderedPosition = Float.NaN
             baseTiltAngle = Float.NaN
-            anchorAngle = angleForPhotos(position)
+            anchorAngle = angleForPhotos(targetPosition)
             tiltAngle = anchorAngle
         }
 
         /** Returns the pager to the first photo, e.g. after a new stack loads. */
         private fun resetPosition() {
             position = 0f
+            targetPosition = 0f
             renderedPosition = Float.NaN
         }
 
@@ -727,8 +935,11 @@ class ParallaxWallpaperService : WallpaperService() {
         }
 
         /**
-         * Paints the current page (or the two pages of a flip) into the
-         * wallpaper surface.
+         * Paints the current dissolve frame into the wallpaper surface.
+         *
+         * The drawn [position] advances one smoothing step toward the sensor
+         * target per frame, and the next frame is scheduled only while that gap
+         * is still visible, so a settled photo stops redrawing.
          *
          * Never throws: a lock that fails (a surface the system already tore
          * down, or one another producer owns) leaves the last frame in place
@@ -765,16 +976,27 @@ class ParallaxWallpaperService : WallpaperService() {
                 val width = canvas.width
                 val height = canvas.height
                 if (width <= 0 || height <= 0) return
-                canvas.drawColor(BACKGROUND)
 
                 val current = layers
+                var painted = false
                 if (current.isEmpty()) {
+                    canvas.drawColor(BACKGROUND)
                     drawPlaceholder(canvas, width, height)
+                    renderedPosition = position
+                    painted = true
                 } else {
-                    drawFrame(canvas, current, width, height)
+                    // Advance the temporal smoothing once per frame, before the
+                    // frame is drawn, so the drawn position never jumps.
+                    advancePosition()
+                    if (drawFrame(canvas, current, width, height)) {
+                        renderedPosition = position
+                        painted = true
+                    }
                 }
 
-                renderedPosition = position
+                // Keep easing while the drawn position is still catching up;
+                // once it has settled there is nothing left to redraw.
+                if (painted && positionSmoothingPending()) requestDraw()
             } catch (error: Throwable) {
                 Log.w(TAG, "could not paint the parallax photo", error)
             } finally {
@@ -787,56 +1009,83 @@ class ParallaxWallpaperService : WallpaperService() {
         }
 
         /**
-         * Paints one frame of the page flip.
+         * Paints one frame of the dissolve.
          *
-         * The wrapped position is split into the integer page `i` and the
-         * progress `p` of the step towards page `i + 1`. The step carries **one
-         * sheet**, not two stacked photos:
+         * The wrapped [position] is split into its integer base photo and the
+         * fractional progress `p` toward the **next** photo. The base is painted
+         * opaque and the next photo is painted over it with alpha
+         * `smoothstep(p) = p*p*(3-2p)`, which is continuous over the whole step
+         * (zero slope at both ends, so the change eases in and out). Because the
+         * fractional part always blends base -> next, reversing direction simply
+         * fades the same pair back — there is no snap-back or pair switch until
+         * the integer part actually changes. The end wraps back to the first
+         * photo, so the sequence loops.
          *
-         *  - `p` is eased with [easePageStep] (`3p² − 2p³`), so the sheet leaves
-         *    and arrives at rest and can never overshoot / rubber-band;
-         *  - the whole stack is translated by `(progress - 0.5) * width`, and
-         *    the two photos sit exactly half a screen on either side of that
-         *    shared translation, i.e. one full screen apart;
-         *  - each photo is clipped to its own screen-wide page ([drawPage]), so
-         *    a wide centre-cropped photo can never paint over the other one —
-         *    the pair reads as the outgoing page sliding away and the incoming
-         *    page taking its place.
-         *
-         * A page that is fully outside the screen is skipped, so a frame paints
-         * one bitmap at rest and at most two during the flip. The scratch
-         * [frameRect] and [layerPaint] are reused, so the loop allocates nothing.
+         * Only these two bitmaps are ever considered: the base and the next
+         * photo. If either was recycled the whole frame is skipped (returns
+         * `false`, painting nothing) so the previous frame stays on screen and
+         * no recycled bitmap is handed to the canvas. Nothing is allocated; the
+         * scratch [frameRect] and [layerPaint] are reused.
          */
-        private fun drawFrame(canvas: Canvas, photos: List<Bitmap>, width: Int, height: Int) {
+        private fun drawFrame(
+            canvas: Canvas,
+            photos: List<Bitmap>,
+            width: Int,
+            height: Int
+        ): Boolean {
             val count = photos.size
-            if (count <= 0) return
+            if (count <= 0) return false
 
             var wrapped = position % count.toFloat()
             if (wrapped < 0f) wrapped += count
-            val baseIndex = floor(wrapped).toInt().coerceIn(0, count - 1)
-            val fraction = (wrapped - baseIndex).coerceIn(0f, 1f)
-            val progress = easePageStep(fraction)
+            val whole = floor(wrapped)
+            val baseIndex = whole.toInt().coerceIn(0, count - 1)
+            val fraction = (wrapped - whole).coerceIn(0f, 1f)
 
-            // One photo: nothing to flip to, the single page simply stays put.
-            if (count == 1) {
-                drawPage(canvas, photos[baseIndex], width, height, 0f)
-                return
+            val base = photos[baseIndex]
+            if (!bitmapDrawable(base)) return false
+
+            // At most one more bitmap: the next photo, and only while there is
+            // still a dissolve left. A single photo never has a next one.
+            val incoming: Bitmap? = if (count > 1 && fraction > DRAW_EPSILON_POSITION) {
+                photos[(baseIndex + 1) % count].takeIf { bitmapDrawable(it) }
+            } else {
+                null
+            }
+            if (count > 1 && fraction > DRAW_EPSILON_POSITION && incoming == null) {
+                // The next photo is unusable: skip the frame instead of
+                // showing a half-applied fade or crashing on a recycled bitmap.
+                return false
             }
 
-            // One sheet, two pages: both are moved by the same offset, exactly
-            // one screen width apart.
-            val stack = (progress - 0.5f) * width
-            val incomingIndex = (baseIndex + 1) % count
-            drawPage(canvas, photos[baseIndex], width, height, stack + 0.5f * width)
-            drawPage(canvas, photos[incomingIndex], width, height, stack - 0.5f * width)
+            // Everything is valid: clear the surface and paint the pair.
+            canvas.drawColor(BACKGROUND)
+            val previousAlpha = layerPaint.alpha
+            try {
+                layerPaint.alpha = 255
+                drawPage(canvas, base, width, height)
+                if (incoming != null) {
+                    val blend = easePageStep(fraction)
+                    layerPaint.alpha = (blend * 255f).toInt().coerceIn(0, 255)
+                    drawPage(canvas, incoming, width, height)
+                }
+            } finally {
+                layerPaint.alpha = previousAlpha
+            }
+            return true
         }
 
+        /** Whether [bitmap] can be handed to the canvas: decoded and non-empty. */
+        private fun bitmapDrawable(bitmap: Bitmap): Boolean =
+            !bitmap.isRecycled && bitmap.width > 0 && bitmap.height > 0
+
         /**
-         * Eases one page step: `3p² − 2p³`.
+         * Eases one dissolve step: `p*p*(3-2p)`.
          *
-         * Zero slope at both ends, so the sheet settles into the next photo
-         * instead of slamming into it or springing past it (the "no rubber band"
-         * requirement); a peak slope of 1.5 in the middle keeps the flip quick.
+         * Zero slope at both ends, so the incoming photo settles instead of
+         * slamming into place or springing past it (the "no rubber band"
+         * requirement); a peak slope of 1.5 in the middle keeps the ~30° step
+         * moving while the whole interval stays continuous.
          */
         private fun easePageStep(progress: Float): Float {
             val p = progress.coerceIn(0f, 1f)
@@ -844,42 +1093,24 @@ class ParallaxWallpaperService : WallpaperService() {
         }
 
         /**
-         * Paints one screen-wide **page** of the flip.
+         * Paints one full-screen photo, centre-covered.
          *
-         * The page is a viewport of exactly the surface size, moved to
-         * [offsetX] by translating + clipping the canvas, and the photo is
-         * centre-covered inside it. Because the clip is one screen wide, two
-         * pages that are half on screen each touch at the seam and never overlap
-         * — the drawing is a pager, not a blend. A page whose offset puts it
-         * completely outside the surface is skipped, so a frame never paints
-         * more than the two pages of one step. Nothing is allocated; a recycled
-         * / empty bitmap is simply skipped.
+         * The destination rect is tracked in [frameRect] and the photo is drawn
+         * through [layerPaint] (whose alpha the dissolve controls). Nothing is
+         * allocated; a recycled / empty bitmap is skipped defensively even
+         * though [drawFrame] already filtered it.
          */
-        private fun drawPage(
-            canvas: Canvas,
-            bitmap: Bitmap,
-            width: Int,
-            height: Int,
-            offsetX: Float
-        ) {
-            if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return
-            if (offsetX <= -width.toFloat() || offsetX >= width.toFloat()) return
+        private fun drawPage(canvas: Canvas, bitmap: Bitmap, width: Int, height: Int) {
+            if (!bitmapDrawable(bitmap)) return
             val scale = CoverGeometry.coverScale(bitmap.width, bitmap.height, width, height)
             if (scale <= 0f) return
 
-            val save = canvas.save()
-            try {
-                canvas.translate(offsetX, 0f)
-                canvas.clipRect(0f, 0f, width.toFloat(), height.toFloat())
-                val drawnWidth = bitmap.width * scale
-                val drawnHeight = bitmap.height * scale
-                val left = (width - drawnWidth) / 2f
-                val top = (height - drawnHeight) / 2f
-                frameRect.set(left, top, left + drawnWidth, top + drawnHeight)
-                canvas.drawBitmap(bitmap, null, frameRect, layerPaint)
-            } finally {
-                canvas.restoreToCount(save)
-            }
+            val drawnWidth = bitmap.width * scale
+            val drawnHeight = bitmap.height * scale
+            val left = (width - drawnWidth) / 2f
+            val top = (height - drawnHeight) / 2f
+            frameRect.set(left, top, left + drawnWidth, top + drawnHeight)
+            canvas.drawBitmap(bitmap, null, frameRect, layerPaint)
         }
 
         /** The gradient shown until the app has stored any photo; allocation-free. */
@@ -1069,47 +1300,34 @@ class ParallaxWallpaperService : WallpaperService() {
          * Asks the OS to bind this engine **itself** — no system wallpaper picker,
          * no navigation, no `ACTION_CHANGE_LIVE_WALLPAPER`.
          *
-         * `WallpaperManager.setWallpaperComponent` is the one public API that can
-         * select a `WallpaperService` programmatically. Returning `true` means the
+         * `WallpaperManager.setWallpaperComponent(ComponentName)` is the hidden
+         * API that can select a `WallpaperService` programmatically; it is looked
+         * up reflectively ([LiveWallpaperBinder]). Returning `true` means the
          * platform accepted the call and the launcher paints the moving wallpaper
          * immediately.
          *
-         * Many releases / OEM launchers gate it behind a signature permission and
-         * refuse with `SecurityException` (a component the system will not accept
-         * throws `IllegalArgumentException`). Those are **expected**: the caller
-         * keeps whatever wallpaper is already set and reports the failure quietly,
-         * because the one thing an apply must never do is send the user into the
-         * system picker. Any other failure is treated the same way, so a broken
+         * On most devices the direct bind is **impossible**: the hidden method is
+         * blocked from non-SDK access and/or the platform enforces the
+         * signature-only `SET_WALLPAPER_COMPONENT` permission, so the lookup or
+         * invocation throws `NoSuchMethodException` / `SecurityException` /
+         * `InvocationTargetException`. Those are **expected**: the currently set
+         * wallpaper is kept, the failure is logged under `WallflowLive`, and the
+         * caller falls back to the picker intent (interactive apply reports
+         * `needsPick = true`). No Throwable can escape this method, so a broken
          * OEM implementation can never crash the apply path.
          */
-        fun selectDirectly(context: Context): Boolean {
-            return try {
-                val manager = WallpaperManager.getInstance(context)
-                // Not a public SDK symbol on every level: reflect so the call
-                // still works where the platform exposes it.
-                val binder = manager.javaClass.getMethod(
-                    "setWallpaperComponent",
-                    ComponentName::class.java
-                )
-                binder.invoke(manager, component(context))
-                Log.i(TAG, "bound the parallax engine directly: ${component(context)}")
-                true
-            } catch (error: SecurityException) {
-                Log.w(TAG, "the OS refused a direct bind; keeping the current wallpaper", error)
-                false
-            } catch (error: IllegalArgumentException) {
-                Log.w(TAG, "the OS rejected the component; keeping the current wallpaper", error)
-                false
-            } catch (error: Throwable) {
-                Log.w(TAG, "direct bind failed; keeping the current wallpaper", error)
-                WallflowCrashLog.record(
-                    context,
-                    error,
-                    "ParallaxWallpaperService.selectDirectly"
-                )
-                false
-            }
-        }
+        fun selectDirectly(context: Context): Boolean =
+            LiveWallpaperBinder.bind(context, component(context))
+
+        /**
+         * Whether the hidden direct-bind method is reachable through reflection
+         * on this device (`canBindLiveDirectly` exposes the same answer to JS).
+         * `false` means the direct bind is impossible here and the system picker
+         * is the only route; `true` still allows a `SecurityException` at invoke
+         * time, which the apply path turns into `needsPick = true`.
+         */
+        fun canBindDirectly(context: Context): Boolean =
+            LiveWallpaperBinder.canBindDirectly(context)
 
         /** A JSON string array as a list; malformed / empty storage is an empty list. */
         private fun readArray(raw: String?): List<String> {
@@ -1136,6 +1354,13 @@ class ParallaxWallpaperService : WallpaperService() {
         /** A position change below this (1/1000 of a photo) is not worth a redraw. */
         private const val DRAW_EPSILON_POSITION = 0.001f
 
+        /**
+         * Per-frame low-pass factor for the drawn position: each frame moves
+         * `position` 8 % of the remaining distance toward the sensor target, so
+         * a quick tilt glides over a few frames instead of jumping.
+         */
+        private const val POSITION_SMOOTHING_ALPHA = 0.08f
+
         /** Per-sample low-pass factor for the raw gyroscope (smooth but responsive). */
         private const val GYRO_FILTER_ALPHA = 0.15f
 
@@ -1152,17 +1377,37 @@ class ParallaxWallpaperService : WallpaperService() {
         /** Degrees → radians, written out so the tuning stays a `const`. */
         private const val DEGREES_TO_RADIANS = 0.017453292f
 
-        /** One photo per realistic wrist tilt: ~18° of lateral roll. */
-        private const val ANGLE_PER_PHOTO_DEGREES = 18f
+        /** One photo per realistic wrist tilt: ~30° of lateral roll. */
+        internal const val ANGLE_PER_PHOTO_DEGREES = 30f
 
-        /** The resting dead zone: the first 3° of tilt does not move the photo. */
-        private const val TILT_DEAD_ZONE_DEGREES = 3f
+        /** The resting dead zone: the first 2° of tilt does not move the photo. */
+        internal const val TILT_DEAD_ZONE_DEGREES = 2f
 
-        /** The same tuning in radians, for the sensor fusion maths. */
-        private const val ANGLE_PER_PHOTO_RADIANS =
+        /** The same tuning in radians, for the sensor fusion maths and preview. */
+        internal const val ANGLE_PER_PHOTO_RADIANS =
             ANGLE_PER_PHOTO_DEGREES * DEGREES_TO_RADIANS
-        private const val TILT_DEAD_ZONE_RADIANS =
+        internal const val TILT_DEAD_ZONE_RADIANS =
             TILT_DEAD_ZONE_DEGREES * DEGREES_TO_RADIANS
+
+        /**
+         * Lateral roll angle (radians) of the gravity vector. Shared with the
+         * preview tilt module so the in-app preview and the live wallpaper use
+         * the exact same tilt mapping.
+         */
+        internal fun gravityTilt(values: FloatArray): Float {
+            val ax = values[0]
+            val lateral = sqrt(values[1] * values[1] + values[2] * values[2])
+            if (ax == 0f && lateral == 0f) return 0f
+            return atan2(ax.toDouble(), lateral.toDouble()).toFloat()
+        }
+
+        /** Photos represented by a relative tilted angle (dead zone included). */
+        internal fun photosForTilt(angle: Float): Float {
+            val magnitude = abs(angle)
+            if (magnitude <= TILT_DEAD_ZONE_RADIANS) return 0f
+            val photos = (magnitude - TILT_DEAD_ZONE_RADIANS) / ANGLE_PER_PHOTO_RADIANS
+            return if (angle < 0f) -photos else photos
+        }
 
         /**
          * How strongly each accelerometer sample pulls the integrated gyro angle
@@ -1173,10 +1418,10 @@ class ParallaxWallpaperService : WallpaperService() {
         private const val GRAVITY_CORRECTION_ALPHA = 0.15f
 
         /**
-         * The page-flip easing is the smoothstep `3p² − 2p³` (see
-         * [easePageStep]): zero slope at both ends, so a page settles into place
-         * instead of springing past it, and a peak slope of 1.5 keeps the flip
-         * responsive. It is written into the draw call, so there is no tuning
+         * The dissolve easing is the smoothstep `p*p*(3-2p)` (see
+         * [easePageStep]): zero slope at both ends, so a photo eases in and out
+         * instead of springing past it, and a peak slope of 1.5 keeps the ~30°
+         * step moving. It is written into the draw call, so there is no tuning
          * constant and therefore nothing to configure.
          */
 
@@ -1193,6 +1438,200 @@ class ParallaxWallpaperService : WallpaperService() {
         /** Placeholder gradient: the app's night-blue palette. */
         private const val PLACEHOLDER_TOP = 0xFF0E1726.toInt()
         private const val PLACEHOLDER_BOTTOM = 0xFF1B2A44.toInt()
+    }
+}
+
+/**
+ * In-app tilt feed for the 光栅 preview screen.
+ *
+ * The live wallpaper owns its own sensor registration; a preview that is not
+ * applied yet has no wallpaper surface, so this small React Native module
+ * registers the accelerometer while the preview is mounted and emits the same
+ * pager position the engine would show:
+ *
+ *  - the gravity roll angle comes from [ParallaxWallpaperService.gravityTilt];
+ *  - [ParallaxWallpaperService.photosForTilt] applies the same 2° dead zone and
+ *    30°-per-photo step;
+ *  - the position wraps in `[0, count)`, so the screen's cross-fade loops just
+ *    like the wallpaper.
+ *
+ * The event is `WallflowParallaxTilt` with `{ progress: number }`, throttled to
+ * roughly 30 Hz ([TILT_EMIT_INTERVAL_MS]). `start` captures the resting angle
+ * as the baseline, so mounting the preview never jumps off the first photo.
+ * Every callback degrades to "no tilt" instead of throwing into the UI: a
+ * device without an accelerometer simply leaves the preview on its first photo.
+ */
+class ParallaxTiltModule(private val context: ReactApplicationContext) :
+    ReactContextBaseJavaModule(context) {
+
+    private val handler = Handler(Looper.getMainLooper())
+
+    private val sensorManager: SensorManager? = try {
+        context.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+    } catch (error: Throwable) {
+        Log.w(TAG, "no SensorManager; the preview stays on its first photo", error)
+        null
+    }
+
+    private var listening = false
+    private var layerCount = 0
+    private var baseAngle = Float.NaN
+    private var position = 0f
+    private var lastEmitAt = 0L
+
+    private val listener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            if (!listening || event.sensor.type != Sensor.TYPE_ACCELEROMETER) return
+            try {
+                val angle = ParallaxWallpaperService.gravityTilt(event.values)
+                if (baseAngle.isNaN()) baseAngle = angle
+                val relative = angle - baseAngle
+                var next = ParallaxWallpaperService.photosForTilt(relative) %
+                    layerCount.toFloat()
+                if (next < 0f) next += layerCount
+                position = next
+                val now = SystemClock.elapsedRealtime()
+                if (now - lastEmitAt >= TILT_EMIT_INTERVAL_MS) {
+                    lastEmitAt = now
+                    emitTilt(position)
+                }
+            } catch (error: Throwable) {
+                Log.w(TAG, "tilt sample failed; keeping the last position", error)
+            }
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
+    }
+
+    override fun getName() = "ParallaxTiltModule"
+
+    /** Begin emitting tilt samples for a preview of [count] photos. */
+    @ReactMethod
+    fun start(count: Int, promise: Promise) {
+        handler.post {
+            val started = try {
+                startLocked(count)
+            } catch (error: Throwable) {
+                Log.w(TAG, "could not register the preview accelerometer", error)
+                false
+            }
+            try {
+                promise.resolve(started)
+            } catch (error: Throwable) {
+                Log.w(TAG, "could not settle the tilt start", error)
+            }
+        }
+    }
+
+    /** Stop the preview accelerometer; the event stream ends. */
+    @ReactMethod
+    fun stop(promise: Promise) {
+        handler.post {
+            try {
+                stopLocked()
+            } catch (error: Throwable) {
+                Log.w(TAG, "could not unregister the preview accelerometer", error)
+            }
+            try {
+                promise.resolve(true)
+            } catch (error: Throwable) {
+                Log.w(TAG, "could not settle the tilt stop", error)
+            }
+        }
+    }
+
+    /** A reload tears the runtime down without a JS unmount: stop the sensor. */
+    override fun invalidate() {
+        handler.post {
+            try {
+                stopLocked()
+            } catch (error: Throwable) {
+                Log.w(TAG, "could not stop the preview accelerometer on invalidate", error)
+            }
+        }
+        try {
+            super.invalidate()
+        } catch (error: Throwable) {
+            Log.w(TAG, "module invalidate failed", error)
+        }
+    }
+
+    private fun startLocked(count: Int): Boolean {
+        stopLocked()
+        val manager = sensorManager ?: return false
+        val accelerometer = try {
+            manager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER)
+        } catch (error: Throwable) {
+            Log.w(TAG, "could not query the accelerometer", error)
+            null
+        }
+        if (accelerometer == null) {
+            Log.w(TAG, "no accelerometer; the preview stays on its first photo")
+            return false
+        }
+        val registered = try {
+            manager.registerListener(
+                listener,
+                accelerometer,
+                SensorManager.SENSOR_DELAY_GAME,
+                handler
+            )
+        } catch (error: Throwable) {
+            Log.w(TAG, "accelerometer registration threw", error)
+            false
+        }
+        if (!registered) {
+            Log.w(TAG, "the accelerometer refused registration")
+            return false
+        }
+
+        layerCount = count.coerceIn(1, ParallaxWallpaperService.MAX_LAYERS)
+        baseAngle = Float.NaN
+        position = 0f
+        lastEmitAt = 0L
+        listening = true
+        emitTilt(0f)
+        return true
+    }
+
+    private fun stopLocked() {
+        if (listening) {
+            listening = false
+            try {
+                sensorManager?.unregisterListener(listener)
+            } catch (error: Throwable) {
+                Log.w(TAG, "could not unregister the preview accelerometer", error)
+            }
+        }
+        listening = false
+        layerCount = 0
+        baseAngle = Float.NaN
+        position = 0f
+        lastEmitAt = 0L
+    }
+
+    private fun emitTilt(progress: Float) {
+        try {
+            if (!context.hasActiveReactInstance()) return
+            val payload = Arguments.createMap().apply {
+                putDouble("progress", progress.toDouble())
+            }
+            context.getJSModule(DeviceEventManagerModule.RCTDeviceEventEmitter::class.java)
+                ?.emit(EVENT_PARALLAX_TILT, payload)
+        } catch (error: Throwable) {
+            // A reload can tear the emitter down between the check and the emit.
+            Log.w(TAG, "could not emit $EVENT_PARALLAX_TILT", error)
+        }
+    }
+
+    companion object {
+        private const val TAG = "WallflowParallaxTilt"
+
+        /** Contract with `PARALLAX_TILT_EVENT` in `src/native/parallax.ts`. */
+        const val EVENT_PARALLAX_TILT = "WallflowParallaxTilt"
+
+        /** ~30 Hz, close enough to the sensor stream without flooding the bridge. */
+        private const val TILT_EMIT_INTERVAL_MS = 33L
     }
 }
 

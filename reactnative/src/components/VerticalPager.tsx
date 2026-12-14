@@ -18,16 +18,19 @@
  *               above the platform's ~8dp touch slop and above Home's 6px tap
  *               slop, so a thumb that rolls a few points while landing still
  *               finishes its Pressable press. Once claimed it writes
- *               `translateY` straight from the finger delta:
- *               value = clamp(start + dy, -height, 0). There is no easing and
- *               no rubber band during the drag — the page follows 1:1.
+ *               `translateY` from the finger delta:
+ *               value = clamp(start + resisted(dy), -height, 0). The first few
+ *               pixels of travel meet a slight resistance (small drags move the
+ *               page less than the finger); past that the page follows 1:1.
  *
  *   release     past 25% of the screen height, or with velocity past 0.5 in
  *               the drag's direction, the pager commits to the other page:
- *               260ms, Easing.out(Easing.cubic), native driver. Anything else
- *               springs back to the current page (friction 9, tension 70).
+ *               220ms, Easing.out(Easing.cubic), native driver. Anything else
+ *               settles back to the current page with the same 220ms cubic-out
+ *               timing. Both transitions use Animated.timing on the native
+ *               driver, never a spring.
  *               A terminated drag (a modal or a navigation took the touch)
- *               never commits but still springs back to the committed page,
+ *               never commits but still settles back to the committed page,
  *               and every per-gesture ref plus the pages' scroll hold is
  *               released on the way out — a release can never leave the track
  *               parked between pages with the wrong page inert.
@@ -54,9 +57,9 @@
  * The shell's tab bar is outside this component's subtree, so the current page
  * is mirrored in the tiny module-level store at the top of this file. The bar
  * reads it with `usePagerPage()` for its highlight, and its Home / Pools taps
- * call `goToPagerPage()` so a tab press is the SAME 260ms translateY animation
+ * call `goToPagerPage()` so a tab press is the SAME 220ms translateY animation
  * as a completed swipe — never a jump. Only `Rules` is still a real tab route;
- * `Home` hosts both pages.
+ * both `Home` and `Pools` are pages of this pager.
  *
  * Android note (why the touch-down guard exists). A native ScrollView
  * intercepts the drag once the finger passes the platform's ~8dp touch slop,
@@ -92,7 +95,7 @@ import {
 } from 'react-native';
 
 import { select, swipe } from '../services/haptics';
-import { colors, timing } from '../theme';
+import { colors } from '../theme';
 
 /* ------------------------------------------------------------------ store */
 
@@ -153,12 +156,30 @@ export function goToPagerPage(page: PagerPage): void {
 const COMMIT_DISTANCE_RATIO = 0.25;
 /** …or when the release velocity passes 0.5 in the drag's direction. */
 const COMMIT_VELOCITY = 0.5;
-/** The committed glide: 260ms, the same beat as the WebView's page motion. */
-const COMMIT_MS = timing.base;
-/** The settle curve a completed swipe uses. */
-const COMMIT_EASE = Easing.out(Easing.cubic);
-/** Spring-back when the drag did not commit (the reference settle). */
-const SETTLE_SPRING = { friction: 9, tension: 70 } as const;
+/** The committed glide and the return-to-rest: 220ms, cubic-out. */
+const SETTLE_MS = 220;
+/** The curve every page motion settles on (commit and spring-back alike). */
+const SETTLE_EASE = Easing.out(Easing.cubic);
+
+/**
+ * A small drag meets a slight resistance: the first {@link RESIST_DISTANCE}
+ * pixels of finger travel move the page at {@link RESIST_FACTOR} of that
+ * distance, so a hesitant touch nibbles at the page instead of yanking it.
+ * Beyond the band the page follows the finger 1:1 again; the two pieces meet
+ * so there is no jump at the boundary.
+ */
+const RESIST_DISTANCE = 28;
+const RESIST_FACTOR = 0.6;
+
+/** Finger travel → page travel, with the small-drag resistance band applied. */
+function resistedDy(dy: number): number {
+  const distance = Math.abs(dy);
+  const travel =
+    distance <= RESIST_DISTANCE
+      ? distance * RESIST_FACTOR
+      : RESIST_DISTANCE * RESIST_FACTOR + (distance - RESIST_DISTANCE);
+  return dy < 0 ? -travel : travel;
+}
 
 /**
  * The drag "arms" once the page has slid 30% of the screen away from the page
@@ -285,10 +306,10 @@ export function VerticalPager({
 
   /**
    * The drag's "armed" boundary, evaluated from the frame that was written to
-   * `translateY`. The page follows the finger 1:1, so `progress` is simply how
-   * much of the screen it has slid away from the page it is committed to — the
-   * same measure the release threshold uses, which is what makes 30% "the
-   * release would commit now".
+   * `translateY`. `progress` is how much of the screen the page has slid away
+   * from the page it is committed to — the same measure the release threshold
+   * uses, which is what makes 30% "the release would commit now" (the finger
+   * itself has travelled a little further over the small-drag resistance band).
    *
    * One `select()` per crossing: `armTickRef` latches on the tick and only
    * clears once the page is back inside the no-commit zone, and the 120ms floor
@@ -310,7 +331,7 @@ export function VerticalPager({
 
   /**
    * Commit a page and glide there. Every visible page change — a completed
-   * swipe and a tab-bar tap alike — is the same 260ms cubic translateY.
+   * swipe and a tab-bar tap alike — is the same 220ms cubic translateY.
    */
   const commitPage = useCallback(
     (next: PagerPage) => {
@@ -329,8 +350,8 @@ export function VerticalPager({
 
       Animated.timing(translateY, {
         toValue: -next * heightRef.current,
-        duration: COMMIT_MS,
-        easing: COMMIT_EASE,
+        duration: SETTLE_MS,
+        easing: SETTLE_EASE,
         useNativeDriver: true,
       }).start();
     },
@@ -340,7 +361,7 @@ export function VerticalPager({
   /** External entry point (tab bar): always the animated glide. */
   const goTo = useCallback(
     (next: PagerPage) => {
-      // A tab tap can land while a spring-back is still running: stop it so
+      // A tab tap can land while a settle-back is still running: stop it so
       // the two animations never fight over the one value.
       translateY.stopAnimation();
       commitPage(next);
@@ -348,11 +369,16 @@ export function VerticalPager({
     [commitPage, translateY]
   );
 
-  /** Return to the committed page after a drag that did not commit. */
-  const springBack = useCallback(() => {
-    Animated.spring(translateY, {
+  /**
+   * Return to the committed page after a drag that did not commit. The same
+   * 220ms cubic-out curve as a commit, so a rejected drag settles with the
+   * same weight instead of bouncing like a spring.
+   */
+  const settleBack = useCallback(() => {
+    Animated.timing(translateY, {
       toValue: -pageRef.current * heightRef.current,
-      ...SETTLE_SPRING,
+      duration: SETTLE_MS,
+      easing: SETTLE_EASE,
       useNativeDriver: true,
     }).start();
   }, [translateY]);
@@ -365,7 +391,7 @@ export function VerticalPager({
    * This is also the full release path: every per-gesture ref is cleared and
    * the pages' scroll hold is dropped before the settle starts, whether or not
    * the pager ever owned the drag (the Android touch-down guard can be up on a
-   * tap). A terminated drag always springs the track back to the committed
+   * tap). A terminated drag always settles the track back to the committed
    * page — never leaves it parked between pages, where one page would be
    * visible but inert — and the function is idempotent, so a release followed
    * by a late terminate cannot fight over the value.
@@ -374,7 +400,7 @@ export function VerticalPager({
     (gesture?: PanResponderGestureState) => {
       const wasDragging = draggingRef.current;
 
-      // Release the gesture first, always. The commit / spring below decides
+      // Release the gesture first, always. The commit / settle below decides
       // where the page lands; nothing about the next touch may depend on this
       // one still being "live".
       draggingRef.current = false;
@@ -398,7 +424,7 @@ export function VerticalPager({
 
       // The page only moves in the direction the drag points. Release past a
       // quarter of the screen, or with a matching flick, commits; otherwise
-      // the page springs home.
+      // the page settles home on the same 220ms cubic-out curve.
       const passedDistance = Math.abs(dy) > heightRef.current * COMMIT_DISTANCE_RATIO;
       const passedVelocity =
         direction > 0 ? vy < -COMMIT_VELOCITY : vy > COMMIT_VELOCITY;
@@ -407,9 +433,9 @@ export function VerticalPager({
         commitPage(target);
         return;
       }
-      springBack();
+      settleBack();
     },
-    [commitPage, setHold, springBack]
+    [commitPage, setHold, settleBack]
   );
 
   /**
@@ -488,7 +514,8 @@ export function VerticalPager({
 
         onPanResponderGrant: () => {
           // Keep the movement that won the claim: PanResponder zeroes dy on
-          // grant, and 1:1 following needs the delta from the finger-down.
+          // grant, and following the finger needs the delta from the
+          // finger-down (the small-drag resistance is applied on top).
           armedRef.current = false;
           // A new drag arms from scratch; the throttle window survives it.
           armTickRef.current = false;
@@ -503,10 +530,13 @@ export function VerticalPager({
 
         onPanResponderMove: (_event, gesture) => {
           const limit = heightRef.current;
-          const raw = startYRef.current + startDyRef.current + gesture.dy;
+          const raw =
+            startYRef.current + resistedDy(startDyRef.current + gesture.dy);
           const next = raw > 0 ? 0 : raw < -limit ? -limit : raw;
           valueRef.current = next;
-          // Direct, un-eased write: the page follows the finger 1:1.
+          // Direct write: the page follows the finger (with the small-drag
+          // resistance band), and the release decision uses the raw finger
+          // travel in finishDrag.
           translateY.setValue(next);
           // How far the page has slid away from the page it is committed to,
           // as a fraction of the screen: the "armed" tick lives on that number.

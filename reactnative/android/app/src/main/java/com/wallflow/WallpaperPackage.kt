@@ -9,10 +9,16 @@ class WallpaperPackage : ReactPackage {
     /**
      * `WallpaperModule` writes the wallpaper / owns the rule schedule;
      * `LivePlaybackModule` probes a picked image for an embedded motion video
-     * and extracts it for the in-app replay (see `src/services/live.ts`).
+     * and extracts it for the in-app replay (see `src/services/live.ts`);
+     * `ParallaxTiltModule` feeds the 光栅 preview's tilt-driven cross-fade from
+     * the accelerometer (see `src/native/parallax.ts`).
      */
     override fun createNativeModules(context: ReactApplicationContext): List<NativeModule> =
-        listOf(WallpaperModule(context), LivePlaybackModule(context))
+        listOf(
+            WallpaperModule(context),
+            LivePlaybackModule(context),
+            ParallaxTiltModule(context)
+        )
 
     /**
      * The replay surface behind `requireNativeComponent('LiveVideoView')`: a

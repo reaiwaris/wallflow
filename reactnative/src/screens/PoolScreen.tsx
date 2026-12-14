@@ -84,6 +84,7 @@ import {
 } from '../components/FloatingAdd';
 import { Icon, type IconName } from '../components/Icon';
 import ScalePressable from '../components/Pressable/ScalePressable';
+import { useT } from '../i18n';
 import { importImages } from '../services/importer';
 import { useStore, type Pool, type Wallpaper } from '../store/state';
 import { colors, radius, space, timing } from '../theme';
@@ -290,6 +291,7 @@ type SelectionBarProps = {
 
 /** .selection-bar — rises from below on mount, unmounted while empty. */
 function SelectionBar({ count, bottom, onArchive, onAddToAlbum, onCancel }: SelectionBarProps) {
+  const t = useT();
   const progress = useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
@@ -321,27 +323,27 @@ function SelectionBar({ count, bottom, onArchive, onAddToAlbum, onCancel }: Sele
   return (
     <Animated.View style={[styles.bar, { bottom }, enterStyle]}>
       <Text style={styles.barCount} numberOfLines={1}>
-        已选 {count} 张
+        {t('photos.selectedCount', { count })}
       </Text>
 
       <ScalePressable
         style={styles.barBtn}
         onPress={onArchive}
         accessibilityRole="button"
-        accessibilityLabel="归档"
+        accessibilityLabel={t('pool.archive')}
       >
         <ExtraGlyph name="archive" size={16} color={colors.text} />
-        <Text style={styles.barBtnText}>归档</Text>
+        <Text style={styles.barBtnText}>{t('pool.archive')}</Text>
       </ScalePressable>
 
       <ScalePressable
         style={styles.barBtn}
         onPress={onAddToAlbum}
         accessibilityRole="button"
-        accessibilityLabel="加入专辑"
+        accessibilityLabel={t('photos.addToAlbum')}
       >
         <Icon name="folder" size={16} color={colors.text} />
-        <Text style={styles.barBtnText}>加入专辑</Text>
+        <Text style={styles.barBtnText}>{t('photos.addToAlbum')}</Text>
       </ScalePressable>
 
       {/* .selection-bar__btn — the icon-only cancel at the right edge */}
@@ -349,7 +351,7 @@ function SelectionBar({ count, bottom, onArchive, onAddToAlbum, onCancel }: Sele
         style={styles.barBtn}
         onPress={onCancel}
         accessibilityRole="button"
-        accessibilityLabel="取消"
+        accessibilityLabel={t('common.cancel')}
       >
         <View style={styles.barCancelGlyph}>
           <Icon name="add" size={16} color={colors.text} />
@@ -370,6 +372,7 @@ type SheetProps = {
 
 /** .sheet / .scrim shared by the manager and the album picker. */
 function Sheet({ visible, title, onClose, children }: SheetProps) {
+  const t = useT();
   const insets = useSafeAreaInsets();
   const sheetY = useRef(new Animated.Value(SHEET_ENTER_OFFSET)).current;
   const scrimOpacity = useRef(new Animated.Value(0)).current;
@@ -418,7 +421,7 @@ function Sheet({ visible, title, onClose, children }: SheetProps) {
             style={StyleSheet.absoluteFill}
             onPress={onClose}
             accessibilityRole="button"
-            accessibilityLabel="关闭"
+            accessibilityLabel={t('common.close')}
           />
         </Animated.View>
 
@@ -438,7 +441,7 @@ function Sheet({ visible, title, onClose, children }: SheetProps) {
               style={({ pressed }) => [styles.iconBtn, pressed && styles.iconBtnPressed]}
               onPress={onClose}
               accessibilityRole="button"
-              accessibilityLabel="关闭"
+              accessibilityLabel={t('common.close')}
               hitSlop={4}
             >
               <View style={styles.closeGlyph}>
@@ -507,6 +510,7 @@ type ManageSheetProps = {
 
 /** openPoolManager() reduced to what the RN `Pool` type can do: rename/delete. */
 function ManageSheet({ visible, pool, onClose, onDeleted }: ManageSheetProps) {
+  const t = useT();
   const renamePool = useStore((state) => state.renamePool);
   const deletePool = useStore((state) => state.deletePool);
 
@@ -526,41 +530,49 @@ function ManageSheet({ visible, pool, onClose, onDeleted }: ManageSheetProps) {
   const handleRename = useCallback(() => {
     if (!pool) return;
     if (!name.trim()) {
-      setError('请输入专辑名称');
+      setError(t('pool.nameRequired'));
       return;
     }
     renamePool(pool.id, name);
     onClose();
-  }, [name, onClose, pool, renamePool]);
+  }, [name, onClose, pool, renamePool, t]);
 
   const handleDelete = useCallback(() => {
     if (!pool) return;
     onClose();
-    Alert.alert('删除专辑', `删除「${pool.name}」？专辑内的壁纸不会被删除。`, [
-      { text: '取消', style: 'cancel' },
-      {
-        text: '删除',
-        style: 'destructive',
-        onPress: () => {
-          if (deletePool(pool.id)) onDeleted();
+    Alert.alert(
+      t('pool.deleteAlbum'),
+      t('pool.deleteMessage', { name: pool.name }),
+      [
+        { text: t('common.cancel'), style: 'cancel' },
+        {
+          text: t('common.delete'),
+          style: 'destructive',
+          onPress: () => {
+            if (deletePool(pool.id)) onDeleted();
+          },
         },
-      },
-    ]);
-  }, [deletePool, onClose, onDeleted, pool]);
+      ],
+    );
+  }, [deletePool, onClose, onDeleted, pool, t]);
 
   return (
-    <Sheet visible={visible} title={pool?.name ?? '专辑'} onClose={onClose}>
+    <Sheet
+      visible={visible}
+      title={pool?.name ?? t('pool.fallbackName')}
+      onClose={onClose}
+    >
       {mode === 'menu' ? (
         <View style={styles.listGroup}>
           <SheetRow
             icon={<ExtraGlyph name="pencil" size={22} color={colors.text} />}
-            label="重命名"
+            label={t('pool.rename')}
             onPress={() => setMode('rename')}
           />
           {pool && pool.kind !== 'favorites' ? (
             <SheetRow
               icon={<Icon name="trash" size={22} color={colors.text} />}
-              label="删除专辑"
+              label={t('pool.deleteAlbum')}
               divider
               danger
               onPress={handleDelete}
@@ -570,14 +582,14 @@ function ManageSheet({ visible, pool, onClose, onDeleted }: ManageSheetProps) {
       ) : (
         <>
           <View style={styles.field}>
-            <Text style={styles.fieldLabel}>专辑名称</Text>
+            <Text style={styles.fieldLabel}>{t('pool.nameLabel')}</Text>
             <TextInput
               value={name}
               onChangeText={(value) => {
                 setName(value);
                 if (error) setError(null);
               }}
-              placeholder="例如：晨光"
+              placeholder={t('pool.namePlaceholder')}
               placeholderTextColor={colors.text3}
               style={[styles.input, focused && styles.inputFocused]}
               onFocus={() => setFocused(true)}
@@ -600,9 +612,9 @@ function ManageSheet({ visible, pool, onClose, onDeleted }: ManageSheetProps) {
                 setName(pool?.name ?? '');
               }}
               accessibilityRole="button"
-              accessibilityLabel="取消"
+              accessibilityLabel={t('common.cancel')}
             >
-              <Text style={styles.btnText}>取消</Text>
+              <Text style={styles.btnText}>{t('common.cancel')}</Text>
             </Pressable>
             <Pressable
               style={({ pressed }) => [
@@ -612,9 +624,9 @@ function ManageSheet({ visible, pool, onClose, onDeleted }: ManageSheetProps) {
               ]}
               onPress={handleRename}
               accessibilityRole="button"
-              accessibilityLabel="保存"
+              accessibilityLabel={t('common.save')}
             >
-              <Text style={styles.btnText}>保存</Text>
+              <Text style={styles.btnText}>{t('common.save')}</Text>
             </Pressable>
           </View>
         </>
@@ -636,9 +648,10 @@ type PoolPickerSheetProps = {
 
 /** pickPool() — 加入专辑 source list, current album excluded. */
 function PoolPickerSheet({ visible, options, onPick, onClose }: PoolPickerSheetProps) {
+  const t = useT();
   return (
-    <Sheet visible={visible} title="加入专辑" onClose={onClose}>
-      <Text style={styles.sheetDesc}>选择要加入的专辑，已包含的壁纸会自动跳过。</Text>
+    <Sheet visible={visible} title={t('photos.addToAlbum')} onClose={onClose}>
+      <Text style={styles.sheetDesc}>{t('photos.addToAlbumDesc')}</Text>
 
       <ScrollView
         style={styles.pickerScroll}
@@ -656,7 +669,7 @@ function PoolPickerSheet({ visible, options, onPick, onClose }: PoolPickerSheetP
               />
             }
             label={pool.name}
-            value={`${count} 张`}
+            value={t('preview.photoCount', { count })}
             divider={index > 0}
             chevron={false}
             onPress={() => onPick(pool)}
@@ -674,6 +687,7 @@ const EMPTY_SELECTION: ReadonlySet<string> = new Set<string>();
 const keyExtractor = (item: Wallpaper) => item.id;
 
 export default function PoolScreen() {
+  const t = useT();
   const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
   const navigation = useNavigation<Nav>();
@@ -837,18 +851,18 @@ export default function PoolScreen() {
     const ids = [...selectedIds];
     if (!ids.length) return;
     archiveWallpapers(ids);
-    showToast(`已归档 ${ids.length} 张`, 'check');
+    showToast(t('pool.archivedToast', { count: ids.length }), 'check');
     clearSelection();
-  }, [clearSelection, selectedIds, showToast]);
+  }, [clearSelection, selectedIds, showToast, t]);
 
   const handleAddToAlbum = useCallback(() => {
     if (!selectedIds.size) return;
     if (!poolOptions.length) {
-      showToast('还没有可用的专辑', 'folder');
+      showToast(t('photos.noAlbumsToast'), 'folder');
       return;
     }
     setPickerOpen(true);
-  }, [poolOptions.length, selectedIds.size, showToast]);
+  }, [poolOptions.length, selectedIds.size, showToast, t]);
 
   const handlePickPool = useCallback(
     (target: Pool) => {
@@ -856,10 +870,15 @@ export default function PoolScreen() {
       if (!ids.length) return;
       const added = addWallpapersToPool(target.id, ids);
       setPickerOpen(false);
-      showToast(added ? `已加入「${target.name}」` : `已在「${target.name}」中`, 'folder');
+      showToast(
+        added
+          ? t('photos.addedToast', { name: target.name })
+          : t('photos.alreadyToast', { name: target.name }),
+        'folder',
+      );
       clearSelection();
     },
-    [clearSelection, selectedIds, showToast]
+    [clearSelection, selectedIds, showToast, t]
   );
 
   // Android back leaves selection mode before it leaves the screen.
@@ -885,19 +904,25 @@ export default function PoolScreen() {
       // picker dismissed, or it came back without usable assets: stay quiet
       if (result.cancelled || (!result.imported && !result.failed)) return;
       if (result.failed && !result.imported) {
-        showToast('无法读取该图片', 'image');
+        showToast(t('pool.importUnreadable'), 'image');
       } else if (result.failed) {
-        showToast(`已导入 ${result.imported} 张，${result.failed} 张失败`, 'image');
+        showToast(
+          t('pool.importedPartial', {
+            imported: result.imported,
+            failed: result.failed,
+          }),
+          'image',
+        );
       } else {
-        showToast(`已导入 ${result.imported} 张`, 'image');
+        showToast(t('pool.imported', { count: result.imported }), 'image');
       }
     } catch (error) {
       console.warn('[wallflow] import failed', error);
-      showToast('导入失败，请重试', 'image');
+      showToast(t('pool.importFailed'), 'image');
     } finally {
       importingRef.current = false;
     }
-  }, [poolId, showToast]);
+  }, [poolId, showToast, t]);
 
   const handleBack = useCallback(() => {
     if (selectionActive) {
@@ -948,14 +973,14 @@ export default function PoolScreen() {
           style={({ pressed }) => [styles.backBtn, pressed && styles.iconBtnPressed]}
           onPress={handleBack}
           accessibilityRole="button"
-          accessibilityLabel="返回"
+          accessibilityLabel={t('common.back')}
           hitSlop={8}
         >
           <Icon name="chevronLeft" size={22} color={colors.text} />
         </Pressable>
 
         <Text style={styles.title} numberOfLines={1}>
-          {pool?.name ?? '专辑'}
+          {pool?.name ?? t('pool.fallbackName')}
         </Text>
 
         <View style={styles.spacer} />
@@ -964,7 +989,7 @@ export default function PoolScreen() {
           style={({ pressed }) => [styles.moreBtn, pressed && styles.iconBtnPressed]}
           onPress={() => setManageOpen(true)}
           accessibilityRole="button"
-          accessibilityLabel="管理专辑"
+          accessibilityLabel={t('pool.manageA11y')}
           hitSlop={4}
         >
           <Icon name="more" size={24} color={colors.text} />
@@ -991,8 +1016,8 @@ export default function PoolScreen() {
             <View style={styles.emptyIcon}>
               <Icon name="image" size={24} color={colors.text3} />
             </View>
-            <Text style={styles.emptyTitle}>没有壁纸</Text>
-            <Text style={styles.emptyText}>点按右下角的 + 导入图片。</Text>
+            <Text style={styles.emptyTitle}>{t('home.emptyTitle')}</Text>
+            <Text style={styles.emptyText}>{t('home.emptyHint')}</Text>
           </View>
         }
       />
@@ -1003,7 +1028,7 @@ export default function PoolScreen() {
         <FloatingAdd
           onPress={handleImport}
           bottomOffset={FLOATING_ADD_LOW_BOTTOM}
-          accessibilityLabel="导入图片"
+          accessibilityLabel={t('pool.importImagesA11y')}
         />
       )}
 

@@ -144,16 +144,17 @@
  *
  * Taps are owned by the strip, not the pager: a touch that travels less than
  * `TAP_SLOP` (6px, under the platform's ~8dp touch slop) can never have
- * started either gesture, so it must open the card. Every slide has its own
+ * started either gesture, so it must be handled. Every slide has its own
  * dedicated press handler and the hit rect is the untransformed slide slot —
  * never the scaled / lifted `Animated.View` — so the bloom animation cannot
  * shrink the target under a finger. The strip also classifies the touch
  * itself: Android's RecyclerView intercepts the ACTION_DOWN that stops a
  * fling, so a tap that lands while the carousel is still gliding never
- * reaches the child Pressable; the strip still sees it and opens the card
- * under the finger. Both paths meet in `openSlide`, which ignores the strip's
- * current centre (no first-tap-only-centres step) and de-dupes the one
- * physical tap.
+ * reaches the child Pressable; the strip still sees it. Both paths meet in
+ * `openSlide` with the pressed slide's index: only the card that is the
+ * active centre opens Preview, while a tap on a side (neighbour) card glides
+ * that card to the centre instead. One physical tap reported by both paths is
+ * de-duped there.
  *
  * The centre is committed at rest in `commitRest()` — never per scroll frame,
  * so scrubbing re-renders nothing. `activeIndex` is the only React state the
@@ -453,8 +454,8 @@ function BrandSlot() {
  * right area (and a little past the box on every side) opens Settings, so the
  * gear never has to be hit precisely. The visual is unchanged by the slop.
  */
-const GEAR_BOX = 48;
-const GEAR_HIT_SLOP = 16;
+const GEAR_BOX = 56;
+const GEAR_HIT_SLOP = 24;
 /**
  * Press feedback for the gear: the scale spring ONLY. The header control never
  * paints a pressed surface — no ripple, no background wash, no opacity change —
@@ -499,12 +500,14 @@ const HomeTopBar = React.memo(function HomeTopBarView({
 
 type SlideProps = {
   item: Wallpaper;
+  /** Virtual index of this slide in the tripled strip (0 … count × 3 − 1). */
+  index: number;
   /** The one shared content offset of the strip (native driven). */
   scrollX: Animated.Value;
   /** Content offset at which this slide is centred (`centreOffset(index)`). */
   anchor: number;
-  /** Dedicated per-slide tap handler: a tap on this card opens it. */
-  onPress: (wallpaper: Wallpaper) => void;
+  /** Dedicated per-slide tap handler: a centred card opens, a side card centres. */
+  onPress: (index: number) => void;
 };
 
 /**
@@ -524,7 +527,7 @@ type SlideProps = {
  * untransformed slot means the whole visible slot is pressable at every scroll
  * position, and the animation can only ever move pixels, never the target.
  */
-function SlideRow({ item, scrollX, anchor, onPress }: SlideProps) {
+function SlideRow({ item, index, scrollX, anchor, onPress }: SlideProps) {
   const t = useT();
   // [i - SLIDE_STEP, i, i + SLIDE_STEP] around the offset that centres this
   // slide, with scale [0.95, 1, 0.95], opacity [0.72, 1, 0.72] and
@@ -566,13 +569,14 @@ function SlideRow({ item, scrollX, anchor, onPress }: SlideProps) {
   );
 
   /*
-   * The dedicated handler of THIS slide. It ignores the strip's current
-   * centre on purpose: a tap opens the card under the finger immediately
-   * instead of first gliding it under the crosshair (which is what a tap on a
-   * peeking neighbour used to do — it only moved the strip, so the tap looked
-   * like it had done nothing and a second tap was needed).
+   * The dedicated handler of THIS slide. It reports the virtual index, not the
+   * wallpaper, because HomeScreen has to decide whether the pressed card is the
+   * active (centred) one: only that card opens Preview, while a tap on a
+   * peeking neighbour centres it instead. The dedupe and the active-index
+   * comparison both live in `openSlide`, the one entry point shared with the
+   * strip-level fallback.
    */
-  const handlePress = useCallback(() => onPress(item), [item, onPress]);
+  const handlePress = useCallback(() => onPress(index), [index, onPress]);
 
   return (
     <View style={styles.slideSlot}>
@@ -1139,22 +1143,69 @@ export default function HomeScreen({ isPagerDragging = false }: HomeScreenProps)
   /* ------------------------------------------------------------- slide press */
 
   /**
-   * The one navigation entry point of the carousel. Every tap — the slide's own
-   * Pressable or the strip-level fallback below — ends here, so a tap that
-   * moved less than {@link TAP_SLOP} always opens Preview. It never first
-   * glides the card under the crosshair: that two-step behaviour is exactly
-   * what made a tap on a peeking neighbour look dead (the first tap only moved
-   * the strip, so a second one was needed). The timestamp guard absorbs the
-   * second report of the same physical tap.
+   * Glide the strip to a VIRTUAL slide, clamped into the tripled library. This
+   * is the side-card tap's motion: the pressed neighbour itself moves under the
+   * crosshair, not "the same wallpaper in the current copy" — at a copy
+   * boundary the latter can be a full copy away and would rewind the strip.
+   * Setting `virtualRef` / `offsetRef` to the destination keeps the tap
+   * classifier and the next commit honest while the native scroll runs; the
+   * normal `commitRest` at the end settles `activeIndex` and re-centres the
+   * copy exactly as for any other programmatic glide.
+   */
+  const scrollToVirtual = useCallback(
+    (targetIndex: number) => {
+      if (!count) return;
+      const virtual = clamp(targetIndex, 0, count * COPIES - 1);
+      const offset = clamp(centreOffset(virtual), 0, limit);
+      // A programmatic glide is not a fling: nothing to cap, nothing to wait for.
+      virtualRef.current = virtual;
+      offsetRef.current = offset;
+      listRef.current?.scrollToOffset({ offset, animated: true });
+    },
+    [count, limit]
+  );
+
+  /**
+   * The one tap entry point of the carousel. Every tap — the slide's own
+   * Pressable or the strip-level fallback below — arrives here with the pressed
+   * slide's VIRTUAL index, and the comparison is always pressed index versus the
+   * active (centred) index:
+   *
+   *   side card    its real index differs from `activeRef.current`, so it glides
+   *                to the centre instead of opening Preview. A second tap, now
+   *                on the centred card, opens.
+   *   centre card  its real index matches the active index, so it opens Preview.
+   *
+   * `activeRef` is the committed centre at rest — the same value the tab bar
+   * reads through `activeIndex` — so "the centred card" means the one the
+   * carousel considers current, not merely the nearest pixel during a fling.
+   * The timestamp guard absorbs the second report of the same physical tap and
+   * is stamped for both outcomes, so one physical tap can only ever produce one
+   * action (one glide or one preview).
    */
   const openSlide = useCallback(
-    (wallpaper: Wallpaper) => {
+    (index: number) => {
+      const wallpaper = slides[index];
+      if (!wallpaper) return;
       const now = Date.now();
       if (now - lastSlideTapAtRef.current < TAP_DEDUPE_MS) return;
       lastSlideTapAtRef.current = now;
+
+      // The tripled strip repeats the library: the real index is the virtual
+      // one modulo the library size. Only the card that is the active
+      // (centred) one opens the preview; a tap on a side (neighbour) card
+      // glides it to the centre instead. The virtual-index half also rejects a
+      // copy of the same wallpaper (a one-item library) that is sitting beside
+      // the centre, so "centred" really means the centred copy.
+      const pressedReal = index % count;
+      const active = pressedReal === activeRef.current && index === virtualRef.current;
+      if (!active) {
+        scrollToVirtual(index);
+        return;
+      }
       openPreview(wallpaper);
     },
-    [openPreview]
+    [count, openPreview, scrollToVirtual, slides]
   );
 
   /**
@@ -1190,7 +1241,9 @@ export default function HomeScreen({ isPagerDragging = false }: HomeScreenProps)
    * tap on a card that is still gliding only stops the strip and is never
    * delivered to the Pressable inside it. The strip itself still sees the
    * touch, so the tap is classified here: less than {@link TAP_SLOP} px of
-   * travel is a tap and opens the card that was under the finger.
+   * travel is a tap, and it is offered to `openSlide` with the slide index
+   * under the finger — the same active-index test as the Pressable path, so a
+   * side card still centres instead of opening.
    */
   const handleStripTouchEnd = useCallback(
     (event: GestureResponderEvent) => {
@@ -1201,8 +1254,7 @@ export default function HomeScreen({ isPagerDragging = false }: HomeScreenProps)
       // only the last finger lifting ends the gesture
       if (touches.length > 0) return;
       if (Math.hypot(pageX - touch.x, pageY - touch.y) > TAP_SLOP) return;
-      const wallpaper = slides[touch.index];
-      if (wallpaper) openSlide(wallpaper);
+      if (slides[touch.index]) openSlide(touch.index);
     },
     [openSlide, slides]
   );
@@ -1224,14 +1276,9 @@ export default function HomeScreen({ isPagerDragging = false }: HomeScreenProps)
       if (!count) return;
       const real = Math.min(count - 1, Math.max(0, index));
       const copy = Math.min(COPIES - 1, Math.max(0, Math.floor(virtualRef.current / count)));
-      const target = copy * count + real;
-      const offset = clamp(centreOffset(target), 0, limit);
-      // A programmatic glide is not a fling: nothing to cap, nothing to wait for.
-      virtualRef.current = target;
-      offsetRef.current = offset;
-      listRef.current?.scrollToOffset({ offset, animated: true });
+      scrollToVirtual(copy * count + real);
     },
-    [count, limit]
+    [count, scrollToVirtual]
   );
 
   /* ------------------------------------------------------------ wallpaper I/O */
@@ -1348,6 +1395,7 @@ export default function HomeScreen({ isPagerDragging = false }: HomeScreenProps)
     ({ item, index }: ListRenderItemInfo<Wallpaper>) => (
       <Slide
         item={item}
+        index={index}
         scrollX={scrollX}
         anchor={centreOffset(index)}
         onPress={openSlide}

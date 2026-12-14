@@ -42,10 +42,13 @@
  *
  *   detail screens  fade     140ms
  *   modal screen    rise     180ms, translateY 12 → 0 while fading in
- *   tab switches    slide    240ms, translateY 24 → 0 + opacity 0.6 → 1 on
- *                            every focus (Rules only — Home and Pools are the
- *                            two pages of one VerticalPager and slide between
- *                            each other; see below)
+ *
+ * Tab switching itself animates NO screen. The Home / Pools tabs do not
+ * re-slide the whole route: `Tabs` renders the VerticalPager as the Home
+ * route, and only the pager's own translateY moves between its two pages.
+ * Switching to / from Rules is a plain cut — no TabSlide wrapper, no opacity
+ * fade, no 24px rise — so a tab tap never animates content the user is still
+ * reading.
  *
  * Home ↔ Pools is not a screen swap any more. `Tabs` renders the VerticalPager
  * as the Home route: both screens are mounted, stacked one screen apart, and a
@@ -136,7 +139,6 @@ import {
   NavigationContainer,
   DefaultTheme,
   createNavigationContainerRef,
-  useIsFocused,
   type NavigatorScreenParams,
 } from '@react-navigation/native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
@@ -162,6 +164,7 @@ import RuleScreen from './src/screens/RuleScreen';
 import LogsScreen from './src/screens/LogsScreen';
 import SettingsScreen from './src/screens/SettingsScreen';
 import ParallaxScreen from './src/screens/ParallaxScreen';
+import ParallaxPreviewScreen from './src/screens/ParallaxPreviewScreen';
 import PermissionsScreen from './src/screens/PermissionsScreen';
 import DiagnosticsScreen from './src/screens/DiagnosticsScreen';
 import LegalScreen from './src/screens/LegalScreen';
@@ -208,6 +211,8 @@ export type RootStackParamList = {
   Settings: undefined;
   /** 光栅壁纸 — the gyroscope parallax live wallpaper picker. */
   Parallax: undefined;
+  /** 光栅壁纸规则预览 — the lock-screen mock + apply action for one rule. */
+  ParallaxPreview: { ruleId: string };
   /** Dedicated permissions page, reached from the 权限配置 row (not a sheet). */
   Permissions: undefined;
   /** 自动化自检 — the in-app automation diagnostics page. */
@@ -291,23 +296,6 @@ const MODAL_RISE_MS = 180;
 const MODAL_RISE_PX = 12;
 /** --ease-out, the curve the WebView uses for its list / sheet motion. */
 const TRANSITION_EASE = Easing.bezier(0.22, 1, 0.36, 1);
-
-/**
- * Tab switch (Rules, and a push back into the tab shell): a real slide, not a
- * cut.
- *
- * bottom-tabs only offers `animation: 'none' | 'fade' | 'shift'`, so the 24px
- * rise cannot be a native screen option — the Rules tab screen is wrapped in
- * <TabSlide /> instead, which replays the enter motion on every focus. The
- * Home route renders the pager, whose two pages slide between each other.
- */
-const TAB_SLIDE_MS = 240;
-/** The incoming page starts this far below its resting position. */
-const TAB_SLIDE_PX = 24;
-/** …at this opacity, so the swap reads as motion rather than a jump. */
-const TAB_SLIDE_OPACITY = 0.6;
-/** The curve the reference gesture settle uses (home.js / pools.js, 240ms). */
-const TAB_SLIDE_EASE = Easing.out(Easing.cubic);
 
 const TAB_ROUTES = ['Home', 'Pools', 'Rules'] as const;
 type TabName = (typeof TAB_ROUTES)[number];
@@ -398,100 +386,12 @@ const RulePage = withPageTransition(RuleScreen, 'fade');
 const LogsPage = withPageTransition(LogsScreen, 'fade');
 const SettingsPage = withPageTransition(SettingsScreen, 'fade');
 const ParallaxPage = withPageTransition(ParallaxScreen, 'fade');
+const ParallaxPreviewPage = withPageTransition(ParallaxPreviewScreen, 'rise');
 const PermissionsPage = withPageTransition(PermissionsScreen, 'fade');
 const DiagnosticsPage = withPageTransition(DiagnosticsScreen, 'fade');
 const LegalPage = withPageTransition(LegalScreen, 'fade');
 /* The immersive preview is the lightbox screen: 180ms fade + 12px rise. */
 const PreviewPage = withPageTransition(PreviewScreen, 'rise');
-
-/* ------------------------------------------------------- tab transition */
-
-/**
- * The enter half of a tab switch: the page starts 24px below its resting place
- * at 60% opacity and settles to translateY 0 / opacity 1 over 240ms
- * (Easing.out(Easing.cubic)).
- *
- * Why a focus-driven wrapper instead of a navigator option: bottom-tabs can
- * only cross-fade (`animation: 'fade'`) or nudge sideways (`'shift'`), neither
- * of which yields this vertical slide. Tab screens stay mounted once visited,
- * so the motion has to replay on every focus, not just on mount — which is
- * what `useIsFocused` gives us.
- *
- * Only Rules uses this wrapper now. Home ↔ Pools is the VerticalPager's own
- * 260ms translateY glide (the pages are two halves of one screen, so there is
- * no separate outgoing / incoming page to chain).
- */
-function TabSlide({ children }: { children: React.ReactNode }) {
-  const isFocused = useIsFocused();
-  const progress = useRef(new Animated.Value(0)).current;
-  /** True once the current focus has already played its enter animation. */
-  const entered = useRef(false);
-
-  useEffect(() => {
-    if (!isFocused) {
-      // Park the page at the entering pose while it is hidden, so the next
-      // focus starts the slide from its first frame instead of snapping.
-      entered.current = false;
-      progress.setValue(0);
-      return;
-    }
-    if (entered.current) return;
-    entered.current = true;
-    progress.setValue(0);
-    const entering = Animated.timing(progress, {
-      toValue: 1,
-      duration: TAB_SLIDE_MS,
-      easing: TAB_SLIDE_EASE,
-      useNativeDriver: true,
-    });
-    entering.start();
-    return () => entering.stop();
-  }, [isFocused, progress]);
-
-  return (
-    <Animated.View
-      style={[
-        styles.page,
-        {
-          opacity: progress.interpolate({
-            inputRange: [0, 1],
-            outputRange: [TAB_SLIDE_OPACITY, 1],
-          }),
-          transform: [
-            {
-              translateY: progress.interpolate({
-                inputRange: [0, 1],
-                outputRange: [TAB_SLIDE_PX, 0],
-              }),
-            },
-          ],
-        },
-      ]}
-    >
-      {children}
-    </Animated.View>
-  );
-}
-
-/**
- * Wraps a tab screen in the slide. Module scope, like withPageTransition, so
- * the component identity is stable and a shell re-render never remounts it.
- */
-function withTabSlide(Screen: PageComponent): PageComponent {
-  function Page() {
-    return (
-      <TabSlide>
-        <Screen />
-      </TabSlide>
-    );
-  }
-  return Page;
-}
-
-/* Home and Pools are the two pages of one <VerticalPager />, not two tab
-   screens (see Tabs below). Rules is still a tab route and keeps the enter
-   motion, so a switch to / from it feels like the rest of the app. */
-const RulesTab = withTabSlide(RulesScreen);
 
 /* ---------------------------------------------------------------- tab bar */
 
@@ -618,10 +518,12 @@ function TabBar({ activeTab, onSelect, onAdd, barRef, plusRef }: TabBarProps) {
 /**
  * The Home route renders the VerticalPager: Home and Pools are its two pages,
  * both mounted, and the shell's tab bar animates between them through
- * `goToPagerPage()` instead of navigating. Rules stays a normal tab screen
- * with the 240ms enter slide. The bar itself is drawn by the shell, so the
- * navigator renders no tab bar (`animation: 'none'` keeps the platform from
- * cutting in with its own cross-fade).
+ * `goToPagerPage()` instead of navigating. Rules stays a normal tab screen.
+ * Neither tab route is wrapped in a transition: switching tabs only ever
+ * translates the pager between its own two pages, never the whole screen. The
+ * bar itself is drawn by the shell, so the navigator renders no tab bar
+ * (`animation: 'none'` keeps the platform from cutting in with its own
+ * cross-fade).
  */
 const renderNoTabBar = () => null;
 
@@ -645,21 +547,19 @@ function Tabs() {
     >
       <Tab.Screen name="Home">
         {() => (
-          <TabSlide>
-            <VerticalPager
-              onDragStateChange={setPagerDragging}
-              pageOneScrollRef={poolsScroll}
-            >
-              <HomeScreen isPagerDragging={pagerDragging} />
-              <PoolsScreen
-                isPagerDragging={pagerDragging}
-                pagerScrollRef={poolsScroll}
-              />
-            </VerticalPager>
-          </TabSlide>
+          <VerticalPager
+            onDragStateChange={setPagerDragging}
+            pageOneScrollRef={poolsScroll}
+          >
+            <HomeScreen isPagerDragging={pagerDragging} />
+            <PoolsScreen
+              isPagerDragging={pagerDragging}
+              pagerScrollRef={poolsScroll}
+            />
+          </VerticalPager>
         )}
       </Tab.Screen>
-      <Tab.Screen name="Rules" component={RulesTab} />
+      <Tab.Screen name="Rules" component={RulesScreen} />
     </Tab.Navigator>
   );
 }
@@ -795,7 +695,7 @@ function Shell({ firstRun }: ShellProps) {
   /**
    * The bar lists three tabs but the navigator has two routes. Home and Pools
    * are the two pages of one VerticalPager, so a tap is handed to the mounted
-   * pager — `goToPagerPage()` — which commits the page and glides: one 260ms
+   * pager — `goToPagerPage()` — which commits the page and glides: one 220ms
    * translateY, the same commit a released drag runs, and the one place the
    * commit's `swipe()` tick is fired. Nothing below navigates to a "Pools"
    * route, because there is none: a screen change (or a remount of the Home
@@ -805,7 +705,8 @@ function Shell({ firstRun }: ShellProps) {
    * behind the Rules tab; when Home is already the current tab that navigate is
    * a no-op.
    *
-   * Rules stays a real tab route and keeps its own enter slide.
+   * Rules stays a real tab route and switches with a plain cut: no screen
+   * wrapper replays a slide or fade on the whole route.
    */
   const selectTab = useCallback((name: TabName) => {
     if (!navigationRef.isReady()) return;
@@ -913,7 +814,7 @@ function Shell({ firstRun }: ShellProps) {
   /**
    * Android hardware back on the Pools page returns to Home, exactly as it
    * walked back from the old Pools tab. Pools is not a route any more, so the
-   * navigator cannot do this itself — but the pager can play the same 260ms
+   * navigator cannot do this itself — but the pager can play the same 220ms
    * glide. Only while the tab shell is the focused route: a detail screen on
    * top keeps its own back, and an open sheet is a Modal with its own handler.
    */
@@ -1050,7 +951,7 @@ function Shell({ firstRun }: ShellProps) {
             )}
           </Stack.Screen>
           {/* The tab group is not animated here: Home ↔ Pools is the
-              VerticalPager's own 260ms translateY glide (both pages live in
+              VerticalPager's own 220ms translateY glide (both pages live in
               this one route), and a stack push into Tabs (from a detail
               screen) only needs the page to appear, not to re-slide the whole
               tab shell. */}
@@ -1068,6 +969,13 @@ function Shell({ firstRun }: ShellProps) {
           <Stack.Screen name="Logs" component={LogsPage} />
           <Stack.Screen name="Settings" component={SettingsPage} />
           <Stack.Screen name="Parallax" component={ParallaxPage} />
+          <Stack.Screen
+            name="ParallaxPreview"
+            component={ParallaxPreviewPage}
+            // Full-bleed lock-screen mock: keep the rule page visible while it
+            // fades in, like the photo lightbox.
+            options={{ presentation: 'transparentModal' }}
+          />
           <Stack.Screen name="Permissions" component={PermissionsPage} />
           <Stack.Screen name="Diagnostics" component={DiagnosticsPage} />
           <Stack.Screen name="Legal" component={LegalPage} />

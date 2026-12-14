@@ -117,7 +117,7 @@
  *     `store.setSettings` (and `patchExtraSettings` for the one field that type
  *     does not declare yet):
  *
- *   云同步      URL + user + password fields, 自动同步 switch, 立即同步 button
+ *   云同步      URL + user + password fields, 自动同步 switch, 立即上传 / 立即下载
  *   自动化      后台常驻 switch, 唤醒精度 pill, 精确闹钟权限 + 去授权
  *   备份与恢复  导出为 ZIP / 从备份恢复 buttons, a status line, and a 确认恢复
  *               step between picking a .zip (or old .json) backup and
@@ -158,9 +158,10 @@
  * (#/legal/manual, #/legal/privacy, #/legal/terms).
  *
  * The store gaps are wired as far as the current `Settings` type allows:
- *   • WebDAV credentials (user / password) have no fields in `Settings`, so the
- *     URL is persisted (`syncUrl`), the switch persists (`syncEnabled`) and the
- *     two credential fields stay local to the sheet (NOTES).
+ *   • WebDAV credentials (user / password) have no fields in `Settings`, so
+ *     src/services/sync.ts persists them beside the URL as `syncUser` /
+ *     `syncPassword` in the same settings slice (`syncUrl`, `syncEnabled`,
+ *     `lastSyncAt` are the typed fields); the sheet reads them back on open.
  *   • The licence is real now: `settings.licence` stores `{ tier, code,
  *     activatedAt }` and src/services/licence.ts validates a
  *     `WF-XXXX-XXXX-XXXX` code with the checksum documented in that file. The
@@ -248,12 +249,12 @@
  *     focused), not a screen animation.
  *
  * Not ported here (needs files outside this one, see NOTES):
- *   • 备份与恢复 exports `backup.json` inside a real ZIP archive and imports
- *     either that `.zip` or an older `.json` backup (src/services/backup.ts,
- *     `exportBackupZip` / `importBackupZip` on `WallpaperModule`). A restore
- *     replaces the library metadata only: the image files stay where their
- *     uris point, and image bytes optionally carried in the archive are not
- *     written back
+ *   • 备份与恢复 exports the whole library in a real ZIP archive (`backup.json`
+ *     plus referenced stills / clips under `media/`) and imports either that
+ *     `.zip` or an older `.json` backup (src/services/backup.ts,
+ *     `exportBackupZip` / `importBackupArchive` on `WallpaperModule`). A restore
+ *     copies the media back into app storage and rewrites the wallpaper uris;
+ *     云同步 uploads / downloads the same archive through WebDAV
  *   • 清理未引用壁纸 drops the store records only — the RN build has no file API,
  *     so the image files behind their uris stay on disk
  */
@@ -317,11 +318,15 @@ import { hasExactAlarmPermission } from '../native/rules';
 import {
   BackupError,
   exportBackup,
-  parseBackup,
-  pickBackupFile,
+  pickBackupArchive,
   restoreBackup,
-  type BackupFile,
+  type ImportedBackup,
 } from '../services/backup';
+import {
+  downloadBackup,
+  saveSyncConfig,
+  uploadBackup,
+} from '../services/sync';
 import { success as successHaptic, warn as warnHaptic } from '../services/haptics';
 import {
   MAX_CODE_INPUT,
@@ -511,6 +516,9 @@ function formatActivationDate(timestamp: number): string {
  */
 type ExtendedSettings = Settings & {
   keepAlive?: boolean;
+  /** WebDAV credentials; persisted in the settings slice beside `syncUrl`. */
+  syncUser?: string;
+  syncPassword?: string;
 };
 
 /** 后台常驻 — absent means off, exactly like a fresh install. */
@@ -1828,9 +1836,13 @@ const SheetAction = memo(function SheetAction({
 });
 
 /**
- * 云同步 — the WebDAV panel. `syncUrl` / `syncEnabled` / `lastSyncAt` are the
- * fields the RN `Settings` type has; the user and password inputs stay local to
- * the open sheet until `state.ts` grows those fields (NOTES).
+ * 云同步 — the WebDAV panel.
+ *
+ * `syncUrl` / `lastSyncAt` are typed settings; the credentials live beside them
+ * in the same slice (written through `saveSyncConfig`) and the 立即上传 / 立即下载
+ * buttons run src/services/sync.ts. A download replaces the library (and its
+ * settings), so the service keeps the local server details; the last-sync row
+ * re-reads `lastSyncAt` from the store after either direction.
  */
 const SyncBody = memo(function SyncBody() {
   const t = useT();
@@ -1838,33 +1850,104 @@ const SyncBody = memo(function SyncBody() {
   const syncUrl = useStore(state => state.settings.syncUrl);
   const syncEnabled = useStore(state => state.settings.syncEnabled);
   const lastSyncAt = useStore(state => state.settings.lastSyncAt);
+  const syncUser = useStore(
+    state => (state.settings as ExtendedSettings).syncUser ?? '',
+  );
+  const syncPassword = useStore(
+    state => (state.settings as ExtendedSettings).syncPassword ?? '',
+  );
   const setSettings = useStore(state => state.setSettings);
   const accent = useAccentColor();
   const switchColors = useSwitchColors(accent);
 
   const [url, setUrl] = useState(syncUrl);
-  const [user, setUser] = useState('');
-  const [password, setPassword] = useState('');
+  const [user, setUser] = useState(syncUser);
+  const [password, setPassword] = useState(syncPassword);
+  const [busy, setBusy] = useState<'upload' | 'download' | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
-  const commitUrl = useCallback(() => {
-    setSettings({ syncUrl: url.trim() });
-  }, [setSettings, url]);
+  const commitConfig = useCallback(() => {
+    saveSyncConfig({ url, user, password });
+  }, [password, url, user]);
 
   const toggleAutoSync = useCallback(
     (next: boolean) => setSettings({ syncEnabled: next }),
     [setSettings],
   );
 
-  const handleSync = useCallback(() => {
-    const trimmed = url.trim();
-    if (!trimmed) {
-      setStatus(t('settings.sync.needUrl'));
-      return;
-    }
-    setSettings({ syncUrl: trimmed });
-    setStatus(t('settings.sync.saved'));
-  }, [setSettings, t, url]);
+  /**
+   * One async action for both directions. The visible error is the service's
+   * own localized message (missing URL, HTTP status, network, …); the status
+   * line is replaced at the start of the next attempt, so an old error never
+   * lingers after a retry.
+   */
+  const runSync = useCallback(
+    async (mode: 'upload' | 'download') => {
+      if (busy) return;
+      const trimmed = url.trim();
+      if (!trimmed) {
+        setStatus(t('settings.sync.needUrl'));
+        return;
+      }
+      saveSyncConfig({ url: trimmed, user, password });
+      setBusy(mode);
+      setStatus(
+        mode === 'upload'
+          ? t('settings.sync.uploading')
+          : t('settings.sync.downloading'),
+      );
+      try {
+        const result =
+          mode === 'upload'
+            ? await uploadBackup({
+                url: trimmed,
+                user: user.trim(),
+                password,
+              })
+            : await downloadBackup({
+                url: trimmed,
+                user: user.trim(),
+                password,
+              });
+        successHaptic();
+        setStatus(
+          mode === 'upload'
+            ? t('settings.sync.uploadDone', {
+                wallpapers: result.wallpapers,
+                media: result.media,
+              })
+            : t('settings.sync.downloadDone', {
+                wallpapers: result.wallpapers,
+                pools: result.pools,
+                poolItems: result.poolItems,
+                rules: result.rules,
+                media: result.media,
+              }),
+        );
+      } catch (error) {
+        warnHaptic();
+        setStatus(
+          t(
+            mode === 'upload'
+              ? 'settings.sync.uploadFailed'
+              : 'settings.sync.downloadFailed',
+            { detail: describeError(error, t) },
+          ),
+        );
+      } finally {
+        setBusy(null);
+      }
+    },
+    [busy, password, t, url, user],
+  );
+
+  const handleUpload = useCallback(() => {
+    void runSync('upload');
+  }, [runSync]);
+
+  const handleDownload = useCallback(() => {
+    void runSync('download');
+  }, [runSync]);
 
   /**
    * formatLastSync builds a Date and a formatted string, so it runs once per
@@ -1885,9 +1968,9 @@ const SyncBody = memo(function SyncBody() {
         accent={accent}
         value={url}
         onChangeText={setUrl}
-        onBlur={commitUrl}
-        onSubmitEditing={commitUrl}
-        placeholder="https://dav.example.com"
+        onBlur={commitConfig}
+        onSubmitEditing={commitConfig}
+        placeholder={t('settings.sync.urlPlaceholder')}
         keyboardType="url"
       />
       <SheetField
@@ -1895,14 +1978,18 @@ const SyncBody = memo(function SyncBody() {
         accent={accent}
         value={user}
         onChangeText={setUser}
-        placeholder="me"
+        onBlur={commitConfig}
+        onSubmitEditing={commitConfig}
+        placeholder={t('settings.sync.userPlaceholder')}
       />
       <SheetField
         label={t('settings.sync.password')}
         accent={accent}
         value={password}
         onChangeText={setPassword}
-        placeholder="••••••••"
+        onBlur={commitConfig}
+        onSubmitEditing={commitConfig}
+        placeholder={t('settings.sync.passwordPlaceholder')}
         secureTextEntry
       />
       <SheetRow
@@ -1925,12 +2012,22 @@ const SyncBody = memo(function SyncBody() {
       <View style={styles.actionsBlock}>
         <View style={styles.actionsRow}>
           <SheetAction
-            label={t('settings.sync.syncNow')}
+            label={t('settings.sync.uploadNow')}
             accent={accent}
-            onPress={handleSync}
+            onPress={handleUpload}
+            disabled={busy !== null}
+          />
+          <SheetAction
+            label={t('settings.sync.downloadNow')}
+            tone="secondary"
+            accent={accent}
+            onPress={handleDownload}
+            disabled={busy !== null}
           />
         </View>
-        {status ? <Text style={styles.actionNote}>{status}</Text> : null}
+        <Text style={styles.actionNote}>
+          {status ?? t('settings.sync.idle')}
+        </Text>
       </View>
     </>
   );
@@ -2224,39 +2321,51 @@ const CacheBody = memo(function CacheBody() {
 });
 
 /**
- * 备份与恢复 — 导出为 ZIP writes the library to `Downloads/WallFlow` as a real
- * ZIP archive whose root holds `backup.json`; 从备份恢复 reads either that
- * `.zip` or an older `.json` backup through the document picker.
+ * 备份与恢复 — 导出为 ZIP writes a real archive containing backup.json and every
+ * referenced still / Live clip under media/; 从备份恢复 reads that .zip (or an
+ * older .json backup), extracts the media into app storage, rewrites the uris
+ * and validates the JSON.
  *
- * A restore never happens straight from the picker: the picked document is
- * validated and its counts shown, and the user has to confirm (确认恢复) before
- * the store is replaced — a wrong file would otherwise wipe the library
- * without warning. 保留当前数据 keeps the current data and stays on the sheet
- * (it is not a second close control). The 状态 row is the one place both flows
- * report progress, a written path, 已取消, or a validation error, and the note
- * under the buttons states the accepted formats and the confirmation rule.
+ * Import never restores straight from the picker: the picked document is
+ * validated, its counts and any media warnings are shown, and the user has to
+ * confirm (确认恢复) before the store is replaced — a wrong file would otherwise
+ * wipe the library without warning. 保留当前数据 keeps the current data and stays
+ * on the sheet. The 状态 row reports progress, a written path, 已取消, warnings,
+ * or a validation error.
  */
 const BackupBody = memo(function BackupBody() {
   const t = useT();
   const accent = useAccentColor();
-  /** The validated backup waiting for confirmation; null while none is open. */
-  const [pending, setPending] = useState<BackupFile | null>(null);
-  const [busy, setBusy] = useState<'export' | 'import' | null>(null);
+  /** The validated, media-rewritten backup waiting for confirmation. */
+  const [pending, setPending] = useState<ImportedBackup | null>(null);
+  /** Non-fatal findings from the last restore, kept visible after the sheet resets. */
+  const [resultWarnings, setResultWarnings] = useState<string[]>([]);
+  const [busy, setBusy] = useState<'export' | 'import' | 'restore' | null>(null);
   const [status, setStatus] = useState<string | null>(null);
 
   const handleExport = useCallback(async () => {
     if (busy) return;
     setBusy('export');
     setStatus(null);
+    setResultWarnings([]);
     try {
       const result = await exportBackup();
-      setStatus(
-        t('settings.backup.exportDone', {
-          count: result.wallpapers,
-          path: result.path,
-        }),
-      );
+      successHaptic();
+      let line = t('settings.backup.exportDone', {
+        count: result.wallpapers,
+        media: result.media,
+        path: result.path,
+      });
+      if (result.missingMedia.length > 0) {
+        line += `\n${t('settings.backup.missingMedia', {
+          count: result.missingMedia.length,
+          names: result.missingMedia.join(', '),
+        })}`;
+      }
+      setStatus(line);
+      setResultWarnings(result.warnings);
     } catch (error) {
+      warnHaptic();
       setStatus(
         t('settings.backup.exportFailed', { detail: describeError(error, t) }),
       );
@@ -2270,20 +2379,29 @@ const BackupBody = memo(function BackupBody() {
     setBusy('import');
     setPending(null);
     setStatus(null);
+    setResultWarnings([]);
     try {
-      const backup = parseBackup(await pickBackupFile());
-      setPending(backup);
-      setStatus(
-        t('settings.backup.readDone', {
-          wallpapers: backup.wallpapers.length,
-          pools: backup.pools.length,
-          rules: backup.rules.length,
-        }),
-      );
+      const imported = await pickBackupArchive();
+      setPending(imported);
+      let line = t('settings.backup.readDone', {
+        wallpapers: imported.backup.wallpapers.length,
+        pools: imported.backup.pools.length,
+        poolItems: imported.backup.poolItems.length,
+        rules: imported.backup.rules.length,
+        media: imported.mediaRestored,
+      });
+      if (imported.missingMedia.length > 0) {
+        line += `\n${t('settings.backup.missingMedia', {
+          count: imported.missingMedia.length,
+          names: imported.missingMedia.join(', '),
+        })}`;
+      }
+      setStatus(line);
     } catch (error) {
       if (error instanceof BackupError && error.code === 'E_BACKUP_CANCELLED') {
         setStatus(t('settings.backup.cancelled'));
       } else {
+        warnHaptic();
         setStatus(
           t('settings.backup.readFailed', { detail: describeError(error, t) }),
         );
@@ -2295,31 +2413,46 @@ const BackupBody = memo(function BackupBody() {
 
   const cancelRestore = useCallback(() => {
     setPending(null);
+    setResultWarnings([]);
     setStatus(t('settings.backup.restoreCancelled'));
   }, [t]);
 
-  const confirmRestore = useCallback(() => {
-    if (!pending) return;
+  const confirmRestore = useCallback(async () => {
+    if (!pending || busy) return;
+    setBusy('restore');
     try {
       // The file was validated when it was picked; this is the one store write.
-      const restored = restoreBackup(pending);
+      const restored = await restoreBackup(pending.backup);
+      const mediaRestored = pending.mediaRestored;
+      const missingMedia = pending.missingMedia;
       setPending(null);
       successHaptic();
-      setStatus(
-        t('settings.backup.restoreDone', {
-          wallpapers: restored.wallpapers,
-          pools: restored.pools,
-          rules: restored.rules,
-        }),
-      );
+      let line = t('settings.backup.restoreDone', {
+        wallpapers: restored.wallpapers,
+        pools: restored.pools,
+        poolItems: restored.poolItems,
+        rules: restored.rules,
+        media: mediaRestored,
+      });
+      if (missingMedia.length > 0) {
+        line += `\n${t('settings.backup.missingMedia', {
+          count: missingMedia.length,
+          names: missingMedia.join(', '),
+        })}`;
+      }
+      setStatus(line);
+      setResultWarnings(restored.warnings);
     } catch (error) {
+      warnHaptic();
       setStatus(
         t('settings.backup.restoreFailed', {
           detail: describeError(error, t),
         }),
       );
+    } finally {
+      setBusy(null);
     }
-  }, [pending, t]);
+  }, [busy, pending, t]);
 
   /** One status line for both flows — a written path, 已取消 or an error. */
   const statusLine =
@@ -2327,7 +2460,9 @@ const BackupBody = memo(function BackupBody() {
       ? t('settings.backup.exporting')
       : busy === 'import'
         ? t('settings.backup.selecting')
-        : status ?? t('settings.backup.idle');
+        : busy === 'restore'
+          ? t('settings.backup.restoring')
+          : status ?? t('settings.backup.idle');
 
   return (
     <>
@@ -2363,14 +2498,32 @@ const BackupBody = memo(function BackupBody() {
           <View style={styles.sheetNote}>
             <Text style={styles.sheetNoteText}>
               {t('settings.backup.confirmNote', {
-                wallpapers: pending.wallpapers.length,
-                pools: pending.pools.length,
-                rules: pending.rules.length,
+                wallpapers: pending.backup.wallpapers.length,
+                pools: pending.backup.pools.length,
+                poolItems: pending.backup.poolItems.length,
+                rules: pending.backup.rules.length,
+                media: pending.mediaRestored,
               })}
             </Text>
             <Text style={styles.sheetNoteText}>
               {t('settings.backup.confirmNote2')}
             </Text>
+            {pending.missingMedia.length > 0 ? (
+              <Text style={styles.sheetNoteText}>
+                {t('settings.backup.missingMedia', {
+                  count: pending.missingMedia.length,
+                  names: pending.missingMedia.join(', '),
+                })}
+              </Text>
+            ) : null}
+            {(pending.backup.warnings ?? []).map((warning, index) => (
+              <Text
+                key={`${index}-${warning}`}
+                style={styles.sheetNoteText}
+              >
+                {warning}
+              </Text>
+            ))}
           </View>
           <View style={styles.actionsBlock}>
             <View style={styles.actionsRow}>
@@ -2379,15 +2532,26 @@ const BackupBody = memo(function BackupBody() {
                 tone="secondary"
                 accent={accent}
                 onPress={cancelRestore}
+                disabled={busy !== null}
               />
               <SheetAction
                 label={t('settings.backup.confirmRestore')}
                 accent={accent}
                 onPress={confirmRestore}
+                disabled={busy !== null}
               />
             </View>
           </View>
         </>
+      ) : null}
+      {resultWarnings.length > 0 ? (
+        <View style={styles.sheetNote}>
+          {resultWarnings.map((warning, index) => (
+            <Text key={`${index}-${warning}`} style={styles.sheetNoteText}>
+              {warning}
+            </Text>
+          ))}
+        </View>
       ) : null}
     </>
   );

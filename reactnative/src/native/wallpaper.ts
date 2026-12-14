@@ -59,6 +59,19 @@ type WallpaperModuleType = {
   setParallaxWallpaper?: (urisCsv: string) => Promise<unknown>;
   /** Opens ACTION_CHANGE_LIVE_WALLPAPER for ParallaxWallpaperService. */
   openParallaxPicker?: () => Promise<unknown>;
+  /**
+   * Stores the live clip AND its still, then asks the OS to bind
+   * `WallflowLiveWallpaperService` directly. Two arguments, exactly matching
+   * the Kotlin `(videoUri, stillUri)` signature: a one-argument call is an
+   * arity crash, not a graceful fallback.
+   */
+  setLiveWallpaper?: (videoUri: string, stillUri: string) => Promise<unknown>;
+  /** Clip-only legacy form; the still is then derived from the clip's poster. */
+  setLiveWallpaperVideo?: (uri: string) => Promise<unknown>;
+  /** Opens the system live-wallpaper preview / chooser as the fallback. */
+  openLiveWallpaperPicker?: () => Promise<unknown>;
+  /** Fresh `WallpaperManager.getWallpaperInfo()` check for this app's service. */
+  isLiveWallpaperSelected?: () => Promise<unknown>;
 };
 
 const native = NativeModules.WallpaperModule as WallpaperModuleType | undefined;
@@ -212,6 +225,160 @@ export const wallpaper = {
   /** Same as `apply`, but resolves the native success/failure reason too. */
   applyDetailed: applyWallpaperDetailed,
 };
+
+/* ------------------------------------------------------- live wallpaper */
+
+/**
+ * The device event `WallpaperModule` emits when the live-wallpaper picker
+ * returns. Same string as `WallpaperModule.EVENT_LIVE_WALLPAPER_SELECTED`.
+ *
+ * Payload: `{ selected, needsPick, status, component, at }`; `selected` is the
+ * fresh `WallpaperManager.getWallpaperInfo()` verdict, so a cancelled picker
+ * reports `false` instead of leaving the screen guessing.
+ */
+export const LIVE_WALLPAPER_SELECTED_EVENT = 'WallflowLiveWallpaperSelected';
+
+/** One parsed {@link LIVE_WALLPAPER_SELECTED_EVENT}. */
+export type LiveWallpaperSelectedEvent = {
+  selected: boolean;
+  needsPick: boolean;
+  status: string;
+  component: string;
+  at: number;
+};
+
+/** Whether the installed bridge has the two-argument one-shot setter. */
+export function canSetLiveWallpaper(): boolean {
+  return Platform.OS === 'android' && typeof native?.setLiveWallpaper === 'function';
+}
+
+/** Whether the installed bridge has the clip-only legacy setter. */
+export function canSetLiveWallpaperVideo(): boolean {
+  return (
+    Platform.OS === 'android' &&
+    typeof native?.setLiveWallpaperVideo === 'function'
+  );
+}
+
+/** Whether the installed bridge can open the system live-wallpaper panel. */
+export function canOpenLiveWallpaperPicker(): boolean {
+  return (
+    Platform.OS === 'android' &&
+    typeof native?.openLiveWallpaperPicker === 'function'
+  );
+}
+
+/**
+ * Stores the clip and the still, then tries the direct bind. The two arguments
+ * mirror the Kotlin signature exactly — keep them in sync or React Native
+ * rejects the call on arity before it ever reaches the module.
+ *
+ * The answer is the native map `{ ok, needsPick, status, ... }`; the caller
+ * opens {@link openLiveWallpaperPicker} only when `needsPick` is true.
+ */
+export async function setLiveWallpaper(
+  videoUri: string,
+  stillUri: string
+): Promise<unknown> {
+  const bridge = native;
+  if (!bridge || typeof bridge.setLiveWallpaper !== 'function') {
+    throw new Error('WallpaperModule.setLiveWallpaper 不可用');
+  }
+  return bridge.setLiveWallpaper(videoUri.trim(), stillUri.trim());
+}
+
+/** Clip-only legacy form: stores the clip, deriving the still from its poster. */
+export async function setLiveWallpaperVideo(uri: string): Promise<unknown> {
+  const bridge = native;
+  if (!bridge || typeof bridge.setLiveWallpaperVideo !== 'function') {
+    throw new Error('WallpaperModule.setLiveWallpaperVideo 不可用');
+  }
+  return bridge.setLiveWallpaperVideo(uri.trim());
+}
+
+/**
+ * Opens the system live-wallpaper preview (or the chooser) for
+ * `WallflowLiveWallpaperService`. The direct bind is retried first natively, so
+ * a device that allows it still skips the panel.
+ */
+export async function openLiveWallpaperPicker(): Promise<unknown> {
+  const bridge = native;
+  if (!bridge || typeof bridge.openLiveWallpaperPicker !== 'function') {
+    throw new Error('WallpaperModule.openLiveWallpaperPicker 不可用');
+  }
+  return bridge.openLiveWallpaperPicker();
+}
+
+/**
+ * Whether `WallflowLiveWallpaperService` is the wallpaper the system currently
+ * shows. Never rejects: an unreadable / missing native answer is `false`.
+ */
+export async function isLiveWallpaperSelected(): Promise<boolean> {
+  const bridge = native;
+  if (!bridge || typeof bridge.isLiveWallpaperSelected !== 'function') {
+    return false;
+  }
+  try {
+    return (await bridge.isLiveWallpaperSelected()) === true;
+  } catch {
+    return false;
+  }
+}
+
+/** Validate an emitter payload instead of trusting the bridge shape. */
+function normalizeLiveWallpaperSelectedEvent(
+  payload: unknown
+): LiveWallpaperSelectedEvent | null {
+  if (typeof payload !== 'object' || payload === null) return null;
+  const record = payload as Record<string, unknown>;
+  if (typeof record.selected !== 'boolean') return null;
+  return {
+    selected: record.selected,
+    needsPick: record.needsPick === true,
+    status: typeof record.status === 'string' ? record.status : '',
+    component: typeof record.component === 'string' ? record.component : '',
+    at:
+      typeof record.at === 'number' && Number.isFinite(record.at)
+        ? record.at
+        : Date.now(),
+  };
+}
+
+/**
+ * Subscribe to {@link LIVE_WALLPAPER_SELECTED_EVENT} — the native picker-return
+ * callback. Returns the unsubscribe function; a handler error is swallowed so
+ * one listener cannot take the emitter down.
+ */
+export function subscribeLiveWallpaperSelected(
+  handler: (event: LiveWallpaperSelectedEvent) => void
+): () => void {
+  let subscription: { remove: () => void } | null = null;
+  try {
+    subscription = DeviceEventEmitter.addListener(
+      LIVE_WALLPAPER_SELECTED_EVENT,
+      (payload: unknown) => {
+        const event = normalizeLiveWallpaperSelectedEvent(payload);
+        if (!event) return;
+        try {
+          handler(event);
+        } catch {
+          /* a listener must never take the emitter down */
+        }
+      }
+    );
+  } catch {
+    return () => {};
+  }
+
+  return () => {
+    try {
+      subscription?.remove();
+    } catch {
+      /* already removed */
+    }
+    subscription = null;
+  };
+}
 
 /* ------------------------------------------------------------- 光栅 / parallax */
 

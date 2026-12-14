@@ -56,6 +56,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { Icon, type IconName } from './Icon';
+import { useT } from '../i18n';
 import { importImages, type ImportResult } from '../services/importer';
 import { useStore } from '../store/state';
 import { colors, radius } from '../theme';
@@ -148,6 +149,7 @@ export function AddSheet({
   onImported,
 }: AddSheetProps) {
   const insets = useSafeAreaInsets();
+  const t = useT();
   const [mode, setMode] = useState<'menu' | 'pool'>('menu');
   const [name, setName] = useState('');
   const [focused, setFocused] = useState(false);
@@ -383,20 +385,24 @@ export function AddSheet({
         requestClose();
         return;
       }
-      setStatus(result.failed ? '无法读取选择的图片' : '没有可导入的图片');
+      setStatus(
+        result.failed
+          ? t('pool.importUnreadableSelection')
+          : t('pool.nothingToImport'),
+      );
     } catch (error) {
       console.warn('[wallflow] import failed', error);
-      setStatus('导入失败，请重试');
+      setStatus(t('pool.importFailed'));
     } finally {
       importingRef.current = false;
       setBusy(false);
     }
-  }, [onImported, poolId, requestClose]);
+  }, [onImported, poolId, requestClose, t]);
 
   const handleCreatePool = useCallback(() => {
     const next = name.trim();
     if (!next) {
-      setStatus('请输入专辑名称');
+      setStatus(t('pool.nameRequired'));
       return;
     }
     if (onCreatePool) onCreatePool(next);
@@ -404,10 +410,10 @@ export function AddSheet({
     setName('');
     setStatus(null);
     requestClose();
-  }, [name, onCreatePool, requestClose]);
+  }, [name, onCreatePool, requestClose, t]);
 
   const safeBottom = Math.max(insets.bottom, SAFE_BOTTOM_MIN);
-  const message = busy ? '正在导入…' : status;
+  const message = busy ? t('pool.importing') : status;
 
   return (
     <Modal
@@ -427,7 +433,7 @@ export function AddSheet({
             style={StyleSheet.absoluteFill}
             onPress={requestClose}
             accessibilityRole="button"
-            accessibilityLabel="关闭"
+            accessibilityLabel={t('common.close')}
           />
         </Animated.View>
 
@@ -444,12 +450,14 @@ export function AddSheet({
           </View>
 
           <View style={styles.head}>
-            <Text style={styles.title}>{mode === 'pool' ? '新建专辑' : '添加'}</Text>
+            <Text style={styles.title}>
+              {mode === 'pool' ? t('pool.createTitle') : t('tabs.add')}
+            </Text>
             <Pressable
               style={({ pressed }) => [styles.close, pressed && styles.closePressed]}
               onPress={requestClose}
               accessibilityRole="button"
-              accessibilityLabel="关闭"
+              accessibilityLabel={t('common.close')}
               hitSlop={4}
             >
               <View style={styles.closeGlyph}>
@@ -463,7 +471,7 @@ export function AddSheet({
               <View style={styles.group}>
                 <SheetRow
                   icon="cellphone"
-                  label="从相册导入"
+                  label={t('pool.importFromAlbum')}
                   onPress={() => {
                     handleImport();
                   }}
@@ -471,7 +479,7 @@ export function AddSheet({
                 />
                 <SheetRow
                   icon="folder"
-                  label="新建专辑"
+                  label={t('pool.createTitle')}
                   divider
                   onPress={() => {
                     setName('');
@@ -487,14 +495,14 @@ export function AddSheet({
             <>
               <View style={styles.body}>
                 <View style={styles.field}>
-                  <Text style={styles.fieldLabel}>专辑名称</Text>
+                  <Text style={styles.fieldLabel}>{t('pool.nameLabel')}</Text>
                   <TextInput
                     value={name}
                     onChangeText={(value) => {
                       setName(value);
                       if (status) setStatus(null);
                     }}
-                    placeholder="例如：晨光"
+                    placeholder={t('pool.namePlaceholder')}
                     placeholderTextColor={colors.text3}
                     style={[styles.input, focused && styles.inputFocused]}
                     onFocus={() => setFocused(true)}
@@ -522,9 +530,9 @@ export function AddSheet({
                     setStatus(null);
                   }}
                   accessibilityRole="button"
-                  accessibilityLabel="取消"
+                  accessibilityLabel={t('common.cancel')}
                 >
-                  <Text style={styles.btnText}>取消</Text>
+                  <Text style={styles.btnText}>{t('common.cancel')}</Text>
                 </Pressable>
                 <Pressable
                   style={({ pressed }) => [
@@ -534,9 +542,9 @@ export function AddSheet({
                   ]}
                   onPress={handleCreatePool}
                   accessibilityRole="button"
-                  accessibilityLabel="新建专辑"
+                  accessibilityLabel={t('pool.createTitle')}
                 >
-                  <Text style={styles.btnText}>新建</Text>
+                  <Text style={styles.btnText}>{t('pool.create')}</Text>
                 </Pressable>
               </View>
             </>

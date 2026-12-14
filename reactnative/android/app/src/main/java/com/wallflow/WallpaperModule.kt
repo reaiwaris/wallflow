@@ -32,7 +32,6 @@ import android.view.WindowManager
 import androidx.annotation.RequiresApi
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.BaseActivityEventListener
-import com.facebook.react.bridge.Dynamic
 import com.facebook.react.bridge.LifecycleEventListener
 import com.facebook.react.bridge.Promise
 import com.facebook.react.bridge.ReactApplicationContext
@@ -87,6 +86,12 @@ class WallpaperModule(private val context: ReactApplicationContext) :
     private var pendingImport: Promise? = null
 
     /**
+     * Whether the parked picker answers with the extracted archive map
+     * ([importBackupArchive]) or the legacy JSON text ([importBackupZip]).
+     */
+    private var pendingZipExtractsMedia = false
+
+    /**
      * When the live-wallpaper picker was opened, in epoch millis; `0` means no
      * pick is outstanding.
      *
@@ -137,6 +142,7 @@ class WallpaperModule(private val context: ReactApplicationContext) :
                 settle {
                     val pending = pendingImport
                     pendingImport = null
+                    pendingZipExtractsMedia = false
                     pending?.resolve("")
                 }
             }
@@ -190,6 +196,7 @@ class WallpaperModule(private val context: ReactApplicationContext) :
         mainHandler.removeCallbacksAndMessages(null)
         livePickCheck = null
         livePickOpenedAt = 0L
+        pendingZipExtractsMedia = false
         // A reload replaces the module: do not leave a dead context behind, and
         // never drop the one a newer module already installed.
         clearReactContext(context)
@@ -784,13 +791,18 @@ class WallpaperModule(private val context: ReactApplicationContext) :
      * leaving the app.
      *
      * **Direct bind first.** [bindLiveWallpaperDirectly] asks
-     * `WallpaperManager.setWallpaperComponent` to bind the service. When the OS
-     * accepts the call the clip is already stored, so this resolves
+     * `WallpaperManager.setWallpaperComponent` (reflectively, through
+     * [LiveWallpaperBinder]) to bind the service. When the OS accepts the call
+     * the clip is already stored, so this resolves
      * `{ ok: true, needsPick: false, selected: true }` and *no* system panel is
      * opened — the preview's 动态壁纸 row simply reports 已设为动态壁纸. A
-     * `SecurityException` / `IllegalArgumentException` (the OEM / platform
-     * cases) falls through to the system preview below and answers
-     * `needsPick: true` so JS can show the system-panel hint.
+     * `SecurityException` / `NoSuchMethodException` / `InvocationTargetException`
+     * / `IllegalArgumentException` (the OEM / platform cases, and the normal
+     * case on stock Android where `SET_WALLPAPER_COMPONENT` is signature-only)
+     * falls through to the system preview below and answers
+     * `needsPick: true` so JS can show the system-panel hint. JS can ask
+     * [canBindLiveDirectly] before starting the flow to know whether the direct
+     * bind is even reachable on this device.
      *
      * **System preview fallback.** This is the public way to give the user a
      * *moving* wallpaper on releases that refuse the direct bind: the intent
@@ -856,7 +868,7 @@ class WallpaperModule(private val context: ReactApplicationContext) :
                 .putLong(WallflowLiveWallpaperService.KEY_PICK_REQUESTED_AT, requestedAt)
                 .apply()
         } catch (error: Exception) {
-            Log.w(TAG, "could not record the live-wallpaper pick request", error)
+            Log.w("WallflowLive", "could not record the live-wallpaper pick request", error)
         }
 
         // Prefer the foreground Activity: a few OEM launchers refuse to resolve
@@ -875,9 +887,9 @@ class WallpaperModule(private val context: ReactApplicationContext) :
             promise.resolve(livePickerAnswer())
             return
         } catch (error: ActivityNotFoundException) {
-            Log.w(TAG, "no live-wallpaper preview activity; opening the chooser", error)
+            Log.w("WallflowLive", "no live-wallpaper preview activity; opening the chooser", error)
         } catch (error: Exception) {
-            Log.e(TAG, "could not open the live-wallpaper preview", error)
+            Log.w("WallflowLive", "could not open the live-wallpaper preview", error)
             livePickOpenedAt = 0L
             promise.reject(
                 "E_LIVE_WALLPAPER_PICKER",
@@ -897,7 +909,7 @@ class WallpaperModule(private val context: ReactApplicationContext) :
             }
             promise.resolve(livePickerAnswer())
         } catch (error: Exception) {
-            Log.e(TAG, "could not open the live-wallpaper chooser", error)
+            Log.w("WallflowLive", "could not open the live-wallpaper chooser", error)
             livePickOpenedAt = 0L
             promise.reject(
                 "E_LIVE_WALLPAPER_PICKER",
@@ -939,46 +951,51 @@ class WallpaperModule(private val context: ReactApplicationContext) :
      * Asks the OS to bind [WallflowLiveWallpaperService] **itself**, without
      * sending the user through the system preview.
      *
-     * `WallpaperManager.setWallpaperComponent` is the one public API that can
-     * select a `WallpaperService` programmatically, and the clip / still are
-     * already committed to [WallflowLiveWallpaperService.PREFS_NAME] before this
-     * is called, so a normal return means the launcher paints the moving
-     * wallpaper immediately and no system panel has to appear.
+     * The hidden `WallpaperManager.setWallpaperComponent(ComponentName)` is
+     * looked up reflectively by [LiveWallpaperBinder] (it is not in the public
+     * SDK), and the clip / still are already committed to
+     * [WallflowLiveWallpaperService.PREFS_NAME] before this is called, so a
+     * normal return means the launcher paints the moving wallpaper immediately
+     * and no system panel has to appear.
      *
-     * A few OEM launchers (and some Android releases for third-party services)
-     * refuse the call: they throw `SecurityException`, and a component the
-     * system does not accept as a live wallpaper throws
-     * `IllegalArgumentException`. Both are the *expected* fallback triggers and
-     * answer `false`, which sends the caller to [openLiveWallpaperPicker]; any
-     * other failure is logged and treated the same way instead of escaping the
+     * On most devices the direct bind is **impossible**: the device has no
+     * reachable hidden method or the platform enforces the signature-only
+     * `SET_WALLPAPER_COMPONENT` permission, throwing `NoSuchMethodException` /
+     * `SecurityException` / `InvocationTargetException`. Those are the
+     * *expected* fallback triggers and answer `false`, which sends the caller to
+     * [openLiveWallpaperPicker] (the picker intent) or makes
+     * [setLiveWallpaper] report `needsPick = true`. Any other failure is logged
+     * under `WallflowLive` and treated the same way instead of escaping the
      * bridge.
      */
-    private fun bindLiveWallpaperDirectly(): Boolean {
-        return try {
-            val manager = WallpaperManager.getInstance(context)
-            val binder = manager.javaClass.getMethod(
-                "setWallpaperComponent",
-                ComponentName::class.java
-            )
-            binder.invoke(manager, liveComponent())
-            Log.i(TAG, "bound the live wallpaper directly: ${componentText(liveComponent())}")
-            true
-        } catch (error: SecurityException) {
-            Log.w(TAG, "setWallpaperComponent denied; the system picker is required", error)
-            false
-        } catch (error: IllegalArgumentException) {
-            Log.w(
-                TAG,
-                "setWallpaperComponent rejected the component; the system picker is required",
-                error
-            )
-            false
+    private fun bindLiveWallpaperDirectly(): Boolean =
+        LiveWallpaperBinder.bind(context, liveComponent())
+
+    /**
+     * Whether the hidden direct-bind method can be reached through reflection on
+     * this device, so JS can decide the UX up front
+     * (`NativeModules.WallpaperModule.canBindLiveDirectly()`).
+     *
+     * Resolves a boolean and never rejects: `true` when the reflective lookup
+     * of `WallpaperManager.setWallpaperComponent(ComponentName)` succeeds,
+     * `false` when the method is absent / hidden from this app (or on any
+     * failure, which is logged under `WallflowLive`). Note that `true` is a hint,
+     * not a guarantee: invoking the method can still throw `SecurityException`
+     * because `SET_WALLPAPER_COMPONENT` is signature|privileged. That is why the
+     * apply path still returns `needsPick = true` when the bind is refused and
+     * falls back to [openLiveWallpaperPicker], and why `false` means the direct
+     * bind is impossible here.
+     */
+    @ReactMethod
+    fun canBindLiveDirectly(promise: Promise) {
+        try {
+            val available = LiveWallpaperBinder.canBindDirectly(context)
+            Log.i("WallflowLive", "canBindLiveDirectly -> $available")
+            settle { promise.resolve(available) }
         } catch (error: Throwable) {
-            // Includes NoSuchMethodException / InvocationTargetException from the
-            // reflective call on an OEM build: never let it escape the bridge.
-            Log.w(TAG, "setWallpaperComponent failed; the system picker is required", error)
-            WallflowCrashLog.record(context, error, "WallpaperModule.bindLiveWallpaperDirectly")
-            false
+            // A capability probe must never crash the bridge.
+            Log.w("WallflowLive", "canBindLiveDirectly failed", error)
+            settle { promise.resolve(false) }
         }
     }
 
@@ -1182,15 +1199,20 @@ class WallpaperModule(private val context: ReactApplicationContext) :
      *
      *  - the stack is stored in `files/parallax/` first, so a refused bind still
      *    leaves the chosen photos ready for the next attempt;
-     *  - the engine is then bound **directly** — `WallpaperManager
-     *    .setWallpaperComponent` through [ParallaxWallpaperService.selectDirectly]
-     *    — for the rule's chosen surfaces (lock + home / home). The system
-     *    live-wallpaper picker is **never** opened and the user is never
-     *    navigated away from the app;
-     *  - `ok` / `selected` — the OS accepted the bind, or the engine already is
-     *    the current wallpaper. `false` means the platform refused: the
-     *    previously set wallpaper stays in place and the failure is only logged;
-     *  - `needsPick` is always `false`: this path has no picker step at all;
+     *  - the engine is then bound, if possible, **directly** — the hidden
+     *    `WallpaperManager.setWallpaperComponent` through
+     *    [ParallaxWallpaperService.selectDirectly] / [LiveWallpaperBinder].
+     *    When the OS refuses (`SecurityException` / `NoSuchMethodException` /
+     *    `InvocationTargetException` — the normal case on stock Android, where
+     *    `SET_WALLPAPER_COMPONENT` is signature-only), the previous wallpaper is
+     *    kept and `needsPick` is `true`; JS then calls [openParallaxPicker], which
+     *    opens the system live-wallpaper picker (`ACTION_CHANGE_LIVE_WALLPAPER`)
+     *    as the fallback. A background [RuleRunner] apply cannot open a picker,
+     *    so it simply keeps the current wallpaper;
+     *  - `ok` is `true` whenever the stack was stored (the resolve only happens
+     *    after the commit); `selected` is the direct-bind / current-wallpaper
+     *    verdict, and `needsPick` is its inverse — `true` means the user still
+     *    has to confirm WallFlow in the system picker;
      *  - `count` — how many layers were stored (1..6);
      *  - `scope` is always `"lock"` and `appliesToBothSurfaces` is always `true`.
      *    Android paints a selected live wallpaper on both surfaces; the UI copy
@@ -1235,9 +1257,10 @@ class WallpaperModule(private val context: ReactApplicationContext) :
                 val selected = parallaxSelected() ||
                     ParallaxWallpaperService.selectDirectly(context)
                 Log.i(
-                    TAG,
+                    "WallflowLive",
                     "parallax wallpaper stored: ${files.size} layer(s) " +
-                        "applied=$selected direct=true picker=false"
+                        "applied=$selected needsPick=${!selected} " +
+                        "direct=attempted picker=needsPick"
                 )
                 settle { promise.resolve(parallaxAnswer(files.size, selected)) }
             } catch (error: ParallaxSourceException) {
@@ -1287,15 +1310,15 @@ class WallpaperModule(private val context: ReactApplicationContext) :
     }
 
     /**
-     * **Legacy** manual entry point: opens the system's live-wallpaper preview
-     * for [ParallaxWallpaperService].
+     * Opens the system's live-wallpaper preview for
+     * [ParallaxWallpaperService] — the fallback when the direct bind is not
+     * possible on this device.
      *
-     * An **apply** never calls this any more. [setParallaxWallpaper] and
-     * [RuleRunner.applyParallax] bind the engine directly, so no apply can ever
-     * navigate the user into the system wallpaper picker; an OS that refuses the
-     * bind keeps the current wallpaper instead. This method only survives as an
-     * explicit, user-initiated route for a build whose OEM launcher needs the
-     * system preview, and it is offered by nothing in the apply flow.
+     * [setParallaxWallpaper] tries the direct bind first and resolves
+     * `needsPick = true` when the OS refuses it; JS answers that by calling this
+     * method. [RuleRunner.applyParallax] runs in the background and cannot open
+     * an Activity, so it keeps the current wallpaper instead. This method is
+     * therefore the user-confirmed fallback route, not the primary one.
      *
      * The intent is `ACTION_CHANGE_LIVE_WALLPAPER` with
      * `EXTRA_LIVE_WALLPAPER_COMPONENT` for this service, started from the
@@ -1336,9 +1359,9 @@ class WallpaperModule(private val context: ReactApplicationContext) :
             promise.resolve(parallaxPickerAnswer())
             return
         } catch (error: ActivityNotFoundException) {
-            Log.w(TAG, "no live-wallpaper preview activity; opening the chooser", error)
+            Log.w("WallflowLive", "no live-wallpaper preview activity; opening the chooser", error)
         } catch (error: Throwable) {
-            Log.e(TAG, "could not open the parallax preview", error)
+            Log.w("WallflowLive", "could not open the parallax preview", error)
             promise.reject(
                 "E_PARALLAX_PICKER",
                 "无法打开光栅壁纸设置：${describe(error)}",
@@ -1357,7 +1380,7 @@ class WallpaperModule(private val context: ReactApplicationContext) :
             }
             promise.resolve(parallaxPickerAnswer())
         } catch (error: Throwable) {
-            Log.e(TAG, "could not open the live-wallpaper chooser", error)
+            Log.w("WallflowLive", "could not open the live-wallpaper chooser", error)
             promise.reject(
                 "E_PARALLAX_PICKER",
                 "无法打开动态壁纸选择器：${describe(error)}",
@@ -1594,20 +1617,23 @@ class WallpaperModule(private val context: ReactApplicationContext) :
     /**
      * The answer [setParallaxWallpaper] resolves once the stack is stored.
      *
-     * [selected] is the direct-bind verdict. `ok` mirrors it on purpose: the
-     * store itself always succeeded, but "applied" is what the screen reports,
-     * and a refused bind must read as a quiet failure (and **must not** send JS
-     * into [openParallaxPicker]). `needsPick` is therefore always `false` — this
-     * path has no picker step.
+     * The store itself always succeeded, so `ok` is always `true` here.
+     * [selected] is the direct-bind / current-wallpaper verdict, and
+     * `needsPick` is its inverse: when the OS refused the direct bind
+     * (`SecurityException` / `NoSuchMethodException` /
+     * `InvocationTargetException`) the stack is stored but the user still has to
+     * confirm WallFlow in the system live-wallpaper picker, so `needsPick` is
+     * `true` and JS calls [openParallaxPicker]. This is the same
+     * `ok | needsPick` contract `src/native/wallpaper.ts` normalises.
      */
     private fun parallaxAnswer(count: Int, selected: Boolean): WritableMap {
         return Arguments.createMap().apply {
-            putBoolean("ok", selected)
+            putBoolean("ok", true)
             putBoolean("selected", selected)
-            putBoolean("needsPick", false)
-            putString("status", if (selected) "selected" else "refused")
+            putBoolean("needsPick", !selected)
+            putString("status", if (selected) "selected" else NEEDS_USER_PICK)
             putBoolean("pickerOpened", false)
-            putString("method", "set-wallpaper-component")
+            putString("method", if (selected) "set-wallpaper-component" else "picker-required")
             putInt("count", count)
             // The engine is offered as a lock-screen feature, but Android paints
             // a live wallpaper on both surfaces — the UI copy must say so.
@@ -1718,30 +1744,27 @@ class WallpaperModule(private val context: ReactApplicationContext) :
      * still it falls back to, then reports whether the system actually shows
      * this app's live wallpaper.
      *
-     * **One bridge argument, never two.** React Native fixes the JavaScript
-     * argument count from the Java method signature
-     * (`TurboModuleInteropUtils.getJsArgCount`), so a method that declares
-     * `(videoUri, stillUri)` throws `TurboModule method setLiveWallpaper called
-     * with 1 arguments (expected 2)` as soon as JS calls the one-argument form —
-     * which is the crash this signature exists to prevent. A single [Dynamic]
-     * therefore carries whichever shape the caller has:
+     * **Two bridge arguments, matching the JS call exactly.** React Native
+     * fixes the JavaScript argument count from the Java method signature
+     * (`TurboModuleInteropUtils.getJsArgCount`), so the exported method declares
+     * the same `(videoUri, stillUri)` pair that `src/native/wallpaper.ts` and
+     * the preview send. A one-argument JS call against this signature throws
+     * `TurboModule method setLiveWallpaper called with 1 arguments (expected 2)`
+     * — the arity crash the old build hit; JS must pass both values even when
+     * the still is empty.
      *
-     *  - a **string** — the clip uri: `setLiveWallpaper(videoUri)`;
-     *  - an **array** — `[videoUri]` or `[videoUri, stillUri]`, the old
-     *    two-argument call;
-     *  - a **map** — `{ videoUri, stillUri }` (aliases are accepted; see
-     *    [readLiveRequest]).
+     * `stillUri` may be `""`; when it is, the still is derived from the same
+     * wallpaper record instead of being dropped: a still already stored for
+     * exactly this clip is kept, otherwise the poster frame extracted from the
+     * clip becomes the still, so the service always has a frame to paint when
+     * the clip is missing or cannot play.
      *
-     * The still is optional in every shape. When it is missing it is derived
-     * from the same wallpaper record instead of being dropped: a still already
-     * stored for exactly this clip is kept, otherwise the poster frame
-     * extracted from the clip becomes the still, so the service always has a
-     * frame to paint when the clip is missing or cannot play.
-     *
-     * Android exposes `WallpaperManager.setWallpaperComponent` for selecting a
-     * `WallpaperService` programmatically, but OEM launchers frequently refuse
-     * it (or the system has to show its own preview), so this method does both
-     * things the two audiences need:
+     * Android has a hidden `WallpaperManager.setWallpaperComponent` for selecting
+     * a `WallpaperService` programmatically, reached reflectively through
+     * [LiveWallpaperBinder]. It is usually refused — stock Android hides it from
+     * non-SDK access and gates it behind the signature-only
+     * `SET_WALLPAPER_COMPONENT` permission — so this method does both things the
+     * two audiences need:
      *
      *  - **stores** the pair in [WallflowLiveWallpaperService.PREFS_NAME]
      *    (`clip`, `poster`, `still`). The clip is copied into app storage when
@@ -1752,8 +1775,12 @@ class WallpaperModule(private val context: ReactApplicationContext) :
      *  - **binds the service directly** ([bindLiveWallpaperDirectly]) once the
      *    pair is committed. When that returns normally the resolved `needsPick`
      *    is `false` and JS reports 已设为动态壁纸 without ever opening the system
-     *    panel; a `SecurityException` / `IllegalArgumentException` leaves
-     *    `needsPick` true, and JS then calls [openLiveWallpaperPicker].
+     *    panel; a `SecurityException` / `NoSuchMethodException` /
+     *    `InvocationTargetException` / `IllegalArgumentException` (the normal
+     *    outcome on stock Android, where the hidden method is blocked and
+     *    `SET_WALLPAPER_COMPONENT` is signature-only) leaves `needsPick` true, and
+     *    JS then calls [openLiveWallpaperPicker] for the system-panel fallback.
+     *    JS can call [canBindLiveDirectly] up front to choose the UX.
      *  - **reports the state** as a small map, `{ ok, needsPick, status }`:
      *    `ok` is "the pair is stored", `needsPick` is "the user still has to
      *    confirm WallFlow in the system picker", and `status` repeats the old
@@ -1769,39 +1796,25 @@ class WallpaperModule(private val context: ReactApplicationContext) :
      * `E_LIVE_WALLPAPER_MEMORY` when the sources are too large to decode.
      */
     @ReactMethod
-    fun setLiveWallpaper(payload: Dynamic?, promise: Promise) {
+    fun setLiveWallpaper(videoUri: String, stillUri: String, promise: Promise) {
         guardedReactMethod("setLiveWallpaper", promise) {
-            setLiveWallpaperInternal(payload, promise)
+            setLiveWallpaperInternal(videoUri, stillUri, promise)
         }
     }
 
-    private fun setLiveWallpaperInternal(payload: Dynamic?, promise: Promise) {
+    private fun setLiveWallpaperInternal(videoUri: String, stillUri: String, promise: Promise) {
         // Read every value on the bridge thread: the worker below only ever sees
-        // plain Kotlin strings, never a live bridge object. `payload` is nullable
-        // because the interop hands a JavaScript `undefined` over as null.
-        val request = try {
-            readLiveRequest(payload)
-        } catch (error: Throwable) {
-            // A payload the bridge could not even describe is reported as "no
-            // clip" below, never as a crash out of the native method.
-            Log.e(TAG, "could not read the live-wallpaper arguments", error)
-            LiveRequest("", "")
-        } finally {
-            try {
-                payload?.recycle()
-            } catch (error: Throwable) {
-                Log.w(TAG, "could not release the live-wallpaper arguments", error)
-            }
-        }
-
-        if (request.videoUri.isEmpty()) {
+        // plain Kotlin strings, never a live bridge object.
+        val clipSource = videoUri.trim()
+        val stillSource = stillUri.trim()
+        if (clipSource.isEmpty()) {
             promise.reject("E_LIVE_WALLPAPER_SOURCE", "视频地址为空，无法设置为动态壁纸")
             return
         }
 
         Thread {
             try {
-                val stored = storeLivePair(request.videoUri, request.stillUri)
+                val stored = storeLivePair(clipSource, stillSource)
                 // Fast path, right after the pair is committed: ask the OS to
                 // bind the service itself. A normal return means the launcher
                 // already paints the clip, so the answer is ok / needsPick=false
@@ -1871,72 +1884,6 @@ class WallpaperModule(private val context: ReactApplicationContext) :
     }
 
     /**
-     * The `(clip, still)` pair carried by [setLiveWallpaper]'s single argument.
-     * [stillUri] is "" when the caller only had a clip; [storeLivePair] then
-     * derives the still from the stored wallpaper record.
-     */
-    private data class LiveRequest(val videoUri: String, val stillUri: String)
-
-    /**
-     * Reads [setLiveWallpaper]'s one argument without assuming a shape: a plain
-     * uri string (what the preview sends), a `[videoUri, stillUri]` array (the
-     * old two-argument call) or a `{ videoUri, stillUri }` map.
-     *
-     * Every access is defensive — an unknown key, a value of the wrong type or a
-     * missing entry is skipped instead of throwing — so a caller using a newer
-     * shape cannot crash the bridge. The worst case is an empty clip, which
-     * rejects with the readable `E_LIVE_WALLPAPER_SOURCE` code.
-     */
-    private fun readLiveRequest(payload: Dynamic?): LiveRequest {
-        if (payload == null) return LiveRequest("", "")
-        return when (payload.type) {
-            ReadableType.String -> LiveRequest(payload.asString().orEmpty().trim(), "")
-            ReadableType.Array -> {
-                val values = payload.asArray()
-                LiveRequest(liveArrayText(values, 0), liveArrayText(values, 1))
-            }
-            ReadableType.Map -> {
-                val values = payload.asMap()
-                LiveRequest(
-                    if (values == null) "" else liveMapText(values, LIVE_VIDEO_KEYS),
-                    if (values == null) "" else liveMapText(values, LIVE_STILL_KEYS)
-                )
-            }
-            else -> LiveRequest("", "")
-        }
-    }
-
-    /** A string entry of a map-shaped live request, tried in [keys] order. */
-    private fun liveMapText(map: ReadableMap, keys: Array<String>): String {
-        for (key in keys) {
-            val value = try {
-                if (map.hasKey(key) && map.getType(key) == ReadableType.String) {
-                    map.getString(key)
-                } else {
-                    null
-                }
-            } catch (error: Exception) {
-                // A key of an unexpected type is simply not this value.
-                null
-            }
-            val trimmed = value?.trim().orEmpty()
-            if (trimmed.isNotEmpty()) return trimmed
-        }
-        return ""
-    }
-
-    /** A string entry of an array-shaped live request, or "" when it is absent. */
-    private fun liveArrayText(values: ReadableArray?, index: Int): String {
-        if (values == null || index < 0 || index >= values.size()) return ""
-        val value = try {
-            if (values.getType(index) == ReadableType.String) values.getString(index) else null
-        } catch (error: Exception) {
-            null
-        }
-        return value?.trim().orEmpty()
-    }
-
-    /**
      * Stores the `(clip, still)` pair of a "set as live wallpaper" request and
      * returns the state [setLiveWallpaper] / [setLiveWallpaperVideo] report.
      *
@@ -1979,10 +1926,10 @@ class WallpaperModule(private val context: ReactApplicationContext) :
     /**
      * The still the live wallpaper falls back to when the clip is gone.
      *
-     * An explicit [stillSource] — the second value of the old two-argument call
-     * or `stillUri` of a map / array payload — wins. A caller that only had a
-     * clip, `setLiveWallpaper(videoUri)`, gets the still derived from the same
-     * wallpaper record instead of losing the fallback:
+     * An explicit [stillSource] — the `stillUri` argument of [setLiveWallpaper]
+     * — wins. A caller that passes `""` for the still (or uses
+     * [setLiveWallpaperVideo]) gets the still derived from the same wallpaper
+     * record instead of losing the fallback:
      *
      *  - a still already stored for exactly this [clip] is kept: re-setting the
      *    same wallpaper must not replace the user's photo with a video frame;
@@ -2353,14 +2300,17 @@ class WallpaperModule(private val context: ReactApplicationContext) :
 
     /**
      * Writes the backup built by `src/services/backup.ts` as a real ZIP archive
-     * into `Downloads/WallFlow` and resolves with the display path.
+     * into `Downloads/WallFlow` and resolves with `{ path, media, missing }`.
      *
-     * The archive always carries `backup.json` at its root — exactly the JSON
-     * document the old `.json` export wrote, so the schema did not change. When
-     * [imagesDir] names a readable directory, its image files are added under
-     * `images/` as well, which is what makes the container a real backup rather
-     * than a renamed JSON file; the current importer only reads `backup.json`,
-     * so the extra entries are forward-compatible payload.
+     * The archive always carries `backup.json` at its root. [mediaJson] is the
+     * JSON array of referenced media entries — `{ entry, uri, kind }` with the
+     * entry already named `media/<id>.<ext>` — that the JS store built from the
+     * wallpapers; every referenced still and Live clip is copied under that
+     * entry. A file that cannot be read is reported in `missing` instead of
+     * being dropped silently.
+     *
+     * A non-JSON [mediaJson] is treated as the old `images/` directory path, so
+     * a pre-media caller still gets its archive.
      *
      * API 29+ goes through MediaStore (`Download/WallFlow`, no permission
      * needed and visible in the Downloads app immediately). Older releases —
@@ -2368,32 +2318,32 @@ class WallpaperModule(private val context: ReactApplicationContext) :
      * file: public Downloads/WallFlow first, then the app's external files
      * directory, then internal storage, so an export never just disappears.
      *
-     * Runs on a worker thread: building the archive and copying image bytes
+     * Runs on a worker thread: building the archive and copying media bytes
      * must not block the bridge.
      */
     @ReactMethod
-    fun exportBackupZip(json: String, imagesDir: String?, promise: Promise) {
+    fun exportBackupZip(json: String, mediaJson: String?, promise: Promise) {
         guardedReactMethod("exportBackupZip", promise) {
-            exportBackupZipInternal(json, imagesDir, promise)
+            exportBackupZipInternal(json, mediaJson, promise)
         }
     }
 
-    private fun exportBackupZipInternal(json: String, imagesDir: String?, promise: Promise) {
+    private fun exportBackupZipInternal(json: String, mediaJson: String?, promise: Promise) {
         if (json.isBlank()) {
             promise.reject("E_BACKUP_EXPORT", "备份内容为空，无法导出")
             return
         }
-        val imageFolder = imagesDir?.trim().orEmpty()
+        val mediaArgument = mediaJson?.trim().orEmpty()
 
         Thread {
             var archive: File? = null
             try {
-                val zipFile = buildBackupZip(json, imageFolder)
-                archive = zipFile
+                val built = buildBackupZip(json, mediaArgument)
+                archive = built.file
                 val fileName = "WallFlow-backup-${backupTimestamp()}.zip"
                 val displayPath = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     try {
-                        writeBackupZipViaMediaStore(fileName, zipFile)
+                        writeBackupZipViaMediaStore(fileName, built.file)
                     } catch (error: Exception) {
                         // Scoped storage said no: the file fallback below still works.
                         Log.w(TAG, "MediaStore backup zip write failed, using a file", error)
@@ -2403,9 +2353,18 @@ class WallpaperModule(private val context: ReactApplicationContext) :
                     null
                 }
                 val path = displayPath
-                    ?: writeBackupZipToStorage(fileName, zipFile).absolutePath
-                Log.i(TAG, "backup zip exported: $path")
-                settle { promise.resolve(path) }
+                    ?: writeBackupZipToStorage(fileName, built.file).absolutePath
+                Log.i(TAG, "backup zip exported: $path (${built.mediaCount} media file(s))")
+                val missing = Arguments.createArray().apply {
+                    built.missing.forEach { entry -> pushString(entry) }
+                }
+                settle {
+                    promise.resolve(Arguments.createMap().apply {
+                        putString("path", path)
+                        putInt("media", built.mediaCount)
+                        putArray("missing", missing)
+                    })
+                }
             } catch (error: OutOfMemoryError) {
                 Log.e(TAG, "the backup zip is too large", error)
                 settle { promise.reject("E_BACKUP_MEMORY", "备份文件过大，无法导出") }
@@ -2424,6 +2383,95 @@ class WallpaperModule(private val context: ReactApplicationContext) :
                 }
             }
         }.start()
+    }
+
+    /**
+     * Builds the same ZIP in the app cache and resolves `{ base64, media,
+     * missing }` for a WebDAV upload (`src/services/sync.ts`). No copy is
+     * written to Downloads; the temporary archive is deleted after encoding.
+     */
+    @ReactMethod
+    fun createBackupArchiveData(json: String, mediaJson: String?, promise: Promise) {
+        guardedReactMethod("createBackupArchiveData", promise) {
+            if (json.isBlank()) {
+                promise.reject("E_BACKUP_EXPORT", "备份内容为空，无法导出")
+                return
+            }
+            val mediaArgument = mediaJson?.trim().orEmpty()
+            Thread {
+                var archive: File? = null
+                try {
+                    val built = buildBackupZip(json, mediaArgument)
+                    archive = built.file
+                    val bytes = built.file.readBytes()
+                    val encoded = Base64.encodeToString(bytes, Base64.NO_WRAP)
+                    val missing = Arguments.createArray().apply {
+                        built.missing.forEach { entry -> pushString(entry) }
+                    }
+                    settle {
+                        promise.resolve(Arguments.createMap().apply {
+                            putString("base64", encoded)
+                            putInt("media", built.mediaCount)
+                            putArray("missing", missing)
+                        })
+                    }
+                } catch (error: OutOfMemoryError) {
+                    Log.e(TAG, "the backup archive is too large", error)
+                    settle { promise.reject("E_BACKUP_MEMORY", "备份文件过大，无法导出") }
+                } catch (error: Exception) {
+                    Log.e(TAG, "could not build the backup archive", error)
+                    settle { promise.reject("E_BACKUP_EXPORT", "导出备份失败：${describe(error)}", error) }
+                } catch (error: Throwable) {
+                    Log.e(TAG, "could not build the backup archive", error)
+                    WallflowCrashLog.record(context, error, "WallpaperModule.createBackupArchiveData")
+                    settle { promise.reject("E_BACKUP_EXPORT", "导出备份失败：${describe(error)}", error) }
+                } finally {
+                    try {
+                        archive?.delete()
+                    } catch (error: Throwable) {
+                        Log.w(TAG, "could not delete the temporary backup archive", error)
+                    }
+                }
+            }.start()
+        }
+    }
+
+    /**
+     * Measures the referenced media files (bytes) so backup.json can carry a
+     * real `size` for each wallpaper. Never rejects: an unmeasurable source is
+     * simply absent from the answer.
+     */
+    @ReactMethod
+    fun measureBackupMedia(mediaJson: String, promise: Promise) {
+        guardedReactMethod("measureBackupMedia", promise) {
+            val entries = try {
+                JSONArray(mediaJson)
+            } catch (error: Exception) {
+                promise.resolve(Arguments.createArray())
+                return
+            }
+            Thread {
+                try {
+                    val answer = Arguments.createArray()
+                    for (index in 0 until entries.length()) {
+                        val item = entries.optJSONObject(index) ?: continue
+                        val entry = normalizeBackupEntry(item.optString("entry"))
+                        val source = item.optString("uri").trim()
+                        if (entry.isEmpty() || source.isEmpty()) continue
+                        val size = backupMediaSize(source)
+                        if (size < 0L) continue
+                        answer.pushMap(Arguments.createMap().apply {
+                            putString("entry", entry)
+                            putDouble("size", size.toDouble())
+                        })
+                    }
+                    settle { promise.resolve(answer) }
+                } catch (error: Throwable) {
+                    Log.w(TAG, "could not measure the backup media", error)
+                    settle { promise.resolve(Arguments.createArray()) }
+                }
+            }.start()
+        }
     }
 
     /**
@@ -2470,7 +2518,88 @@ class WallpaperModule(private val context: ReactApplicationContext) :
     @ReactMethod
     fun importBackupZip(promise: Promise) {
         guardedReactMethod("importBackupZip", promise) {
-            openBackupZipPicker(promise)
+            openBackupZipPicker(promise, false)
+        }
+    }
+
+    /**
+     * The media-aware picker used by `src/services/backup.ts`: reads the picked
+     * ZIP (or plain JSON), extracts every `media/` entry into app storage and
+     * resolves `{ backupJson, media: [{ entry, uri }], missing, ignoredEntries }`.
+     * A dismissed picker still resolves `""`.
+     */
+    @ReactMethod
+    fun importBackupArchive(promise: Promise) {
+        guardedReactMethod("importBackupArchive", promise) {
+            openBackupZipPicker(promise, true)
+        }
+    }
+
+    /**
+     * The WebDAV download path (`src/services/sync.ts`): the ZIP arrives as
+     * base64, is written to the cache and then handled exactly like
+     * [importBackupArchive] (media extracted, JSON returned).
+     */
+    @ReactMethod
+    fun importBackupArchiveData(base64: String, promise: Promise) {
+        guardedReactMethod("importBackupArchiveData", promise) {
+            val encoded = base64.trim()
+            if (encoded.isEmpty()) {
+                promise.reject("E_BACKUP_READ", "备份文件为空")
+                return
+            }
+            Thread {
+                var cached: File? = null
+                try {
+                    val bytes = Base64.decode(encoded, Base64.DEFAULT)
+                    if (bytes.isEmpty()) {
+                        throw BackupZipException("E_BACKUP_READ", "备份文件为空")
+                    }
+                    if (bytes.size.toLong() > BACKUP_MAX_ARCHIVE_BYTES) {
+                        throw BackupZipException(
+                            "E_BACKUP_READ",
+                            "备份文件超过 ${BACKUP_MAX_ARCHIVE_BYTES / (1024 * 1024)}MB"
+                        )
+                    }
+                    val file = File.createTempFile("wallflow-backup-", ".zip", context.cacheDir)
+                    cached = file
+                    FileOutputStream(file).use { it.write(bytes) }
+                    val imported = readBackupArchive(file)
+                    settle { promise.resolve(imported) }
+                } catch (error: BackupZipException) {
+                    Log.e(TAG, "could not read the downloaded backup", error)
+                    settle {
+                        promise.reject(
+                            error.code,
+                            error.message ?: "读取备份失败",
+                            error
+                        )
+                    }
+                } catch (error: OutOfMemoryError) {
+                    Log.e(TAG, "the downloaded backup is too large", error)
+                    settle { promise.reject("E_BACKUP_MEMORY", "备份文件过大，无法读取") }
+                } catch (error: IllegalArgumentException) {
+                    Log.e(TAG, "the downloaded backup is not valid base64", error)
+                    settle { promise.reject("E_BACKUP_READ", "备份数据无效", error) }
+                } catch (error: Exception) {
+                    Log.e(TAG, "could not read the downloaded backup", error)
+                    settle {
+                        promise.reject("E_BACKUP_READ", "读取备份文件失败：${describe(error)}", error)
+                    }
+                } catch (error: Throwable) {
+                    Log.e(TAG, "could not read the downloaded backup", error)
+                    WallflowCrashLog.record(context, error, "WallpaperModule.importBackupArchiveData")
+                    settle {
+                        promise.reject("E_BACKUP_READ", "读取备份文件失败：${describe(error)}", error)
+                    }
+                } finally {
+                    try {
+                        cached?.delete()
+                    } catch (error: Throwable) {
+                        Log.w(TAG, "could not delete the downloaded backup", error)
+                    }
+                }
+            }.start()
         }
     }
 
@@ -2547,7 +2676,7 @@ class WallpaperModule(private val context: ReactApplicationContext) :
      * in [pendingImport]. The extra MIME types let a provider expose a `.json`
      * backup as well, which [readBackupDocument] then sniffs and reads as text.
      */
-    private fun openBackupZipPicker(promise: Promise) {
+    private fun openBackupZipPicker(promise: Promise, extractMedia: Boolean) {
         if (pendingImport != null) {
             promise.reject("E_BACKUP_BUSY", "已有一个导入操作在进行中")
             return
@@ -2577,14 +2706,17 @@ class WallpaperModule(private val context: ReactApplicationContext) :
         }
 
         pendingImport = promise
+        pendingZipExtractsMedia = extractMedia
         try {
             activity.startActivityForResult(intent, REQUEST_OPEN_BACKUP_ZIP)
         } catch (error: ActivityNotFoundException) {
             pendingImport = null
+            pendingZipExtractsMedia = false
             Log.e(TAG, "no document picker on this device", error)
             promise.reject("E_BACKUP_PICKER", "设备上没有可用的文件选择器", error)
         } catch (error: Throwable) {
             pendingImport = null
+            pendingZipExtractsMedia = false
             Log.e(TAG, "could not open the backup zip picker", error)
             promise.reject("E_BACKUP_PICKER", "无法打开文件选择器：${describe(error)}", error)
         }
@@ -2599,6 +2731,8 @@ class WallpaperModule(private val context: ReactApplicationContext) :
     private fun finishZipImport(resultCode: Int, data: Intent?) {
         val promise = pendingImport ?: return
         pendingImport = null
+        val extractMedia = pendingZipExtractsMedia
+        pendingZipExtractsMedia = false
 
         if (resultCode != Activity.RESULT_OK) {
             promise.resolve("")
@@ -2616,11 +2750,16 @@ class WallpaperModule(private val context: ReactApplicationContext) :
             try {
                 val document = cacheBackupDocument(uri)
                 cached = document
-                val text = readBackupDocument(document)
-                if (text.isBlank()) {
-                    settle { promise.reject("E_BACKUP_READ", "备份文件为空") }
+                if (extractMedia) {
+                    val imported = readBackupArchive(document)
+                    settle { promise.resolve(imported) }
                 } else {
-                    settle { promise.resolve(text) }
+                    val text = readBackupDocument(document)
+                    if (text.isBlank()) {
+                        settle { promise.reject("E_BACKUP_READ", "备份文件为空") }
+                    } else {
+                        settle { promise.resolve(text) }
+                    }
                 }
             } catch (error: BackupZipException) {
                 Log.e(TAG, "could not read the backup archive", error)
@@ -2777,6 +2916,199 @@ class WallpaperModule(private val context: ReactApplicationContext) :
     }
 
     /**
+     * The media-aware reader behind `importBackupArchive` and
+     * `importBackupArchiveData`: a ZIP yields `backup.json` plus every `media/`
+     * entry extracted into app storage; a plain `.json` yields its text. The
+     * answer is the JS-facing map `{ backupJson, media, missing, ignoredEntries }`.
+     */
+    private fun readBackupArchive(file: File): WritableMap {
+        if (isZipArchive(file)) return readArchiveFromZip(file)
+        val text = file.inputStream().use { input ->
+            readBoundedText(input, "E_BACKUP_READ", "备份文件超过 32MB")
+        }
+        if (text.isBlank()) throw BackupZipException("E_BACKUP_READ", "备份文件为空")
+        return Arguments.createMap().apply {
+            putString("backupJson", text)
+            putString("source", "json")
+            putArray("media", Arguments.createArray())
+            putArray("missing", Arguments.createArray())
+            putInt("ignoredEntries", 0)
+        }
+    }
+
+    /**
+     * Reads `backup.json` and extracts every `media/` entry of [file] into the
+     * app's backup-media directory. [ZipFile] reads the central directory first,
+     * so only the entries we actually want are inflated; each media entry and
+     * the total are size-bounded.
+     */
+    private fun readArchiveFromZip(file: File): WritableMap {
+        try {
+            ZipFile(file).use { zip ->
+                var jsonEntry: ZipEntry? = null
+                val mediaEntries = mutableListOf<ZipEntry>()
+                var ignored = 0
+                var entries = 0
+                val enumeration = zip.entries()
+                while (enumeration.hasMoreElements()) {
+                    val entry = enumeration.nextElement()
+                    entries += 1
+                    if (entries > BACKUP_MAX_ENTRIES) {
+                        throw BackupZipException("E_BACKUP_ZIP", "备份压缩包条目过多")
+                    }
+                    if (entry.isDirectory) continue
+                    val name = normalizeBackupEntry(entry.name)
+                    when {
+                        isBackupJsonEntry(entry.name) -> {
+                            if (jsonEntry != null) {
+                                throw BackupZipException(
+                                    "E_BACKUP_ZIP",
+                                    "备份压缩包包含多个 backup.json"
+                                )
+                            }
+                            jsonEntry = entry
+                        }
+                        name.startsWith("$BACKUP_MEDIA_ENTRY/") -> mediaEntries.add(entry)
+                        else -> ignored += 1
+                    }
+                }
+
+                val target = jsonEntry
+                    ?: throw BackupZipException("E_BACKUP_ZIP", "备份压缩包中没有 backup.json")
+                if (target.size > BACKUP_MAX_UNCOMPRESSED_BYTES) {
+                    throw BackupZipException(
+                        "E_BACKUP_ZIP",
+                        "backup.json 解压后超过 ${BACKUP_MAX_UNCOMPRESSED_BYTES / (1024 * 1024)}MB"
+                    )
+                }
+                val backupJson = zip.getInputStream(target).use { input ->
+                    readBoundedText(
+                        input,
+                        "E_BACKUP_ZIP",
+                        "backup.json 解压后超过 ${BACKUP_MAX_UNCOMPRESSED_BYTES / (1024 * 1024)}MB"
+                    )
+                }
+                if (backupJson.isBlank()) {
+                    throw BackupZipException("E_BACKUP_READ", "备份文件为空")
+                }
+
+                val media = Arguments.createArray()
+                val missing = Arguments.createArray()
+                val directory = backupMediaDirectory()
+                val usedNames = mutableSetOf<String>()
+                var totalBytes = 0L
+                for (entry in mediaEntries) {
+                    val normalized = normalizeBackupEntry(entry.name)
+                    if (!isSafeBackupMediaEntry(normalized)) {
+                        missing.pushString(normalized)
+                        continue
+                    }
+                    if (entry.size > BACKUP_MAX_MEDIA_FILE_BYTES) {
+                        missing.pushString(normalized)
+                        continue
+                    }
+                    val targetFile = File(
+                        directory,
+                        uniqueBackupMediaName(normalized, usedNames)
+                    )
+                    try {
+                        var written = 0L
+                        zip.getInputStream(entry).use { input ->
+                            FileOutputStream(targetFile).use { output ->
+                                val buffer = ByteArray(BACKUP_ZIP_BUFFER)
+                                while (true) {
+                                    val read = input.read(buffer)
+                                    if (read <= 0) break
+                                    written += read
+                                    totalBytes += read
+                                    if (written > BACKUP_MAX_MEDIA_FILE_BYTES ||
+                                        totalBytes > BACKUP_MAX_MEDIA_BYTES
+                                    ) {
+                                        throw IOException("备份媒体超过大小上限")
+                                    }
+                                    output.write(buffer, 0, read)
+                                }
+                            }
+                        }
+                        if (written <= 0L) throw IOException("备份媒体为空")
+                        media.pushMap(Arguments.createMap().apply {
+                            putString("entry", normalized)
+                            putString("uri", Uri.fromFile(targetFile).toString())
+                        })
+                    } catch (error: Exception) {
+                        targetFile.delete()
+                        Log.w(TAG, "could not extract backup media $normalized", error)
+                        missing.pushString(normalized)
+                    }
+                }
+
+                return Arguments.createMap().apply {
+                    putString("backupJson", backupJson)
+                    putString("source", "zip")
+                    putArray("media", media)
+                    putArray("missing", missing)
+                    putInt("ignoredEntries", ignored)
+                }
+            }
+        } catch (error: BackupZipException) {
+            throw error
+        } catch (error: java.util.zip.ZipException) {
+            throw BackupZipException("E_BACKUP_ZIP", "备份压缩包已损坏：${describe(error)}", error)
+        }
+    }
+
+    /** App-private folder holding restored media (`files/backup-media`). */
+    private fun backupMediaDirectory(): File {
+        val directory = File(context.filesDir, BACKUP_MEDIA_DIRECTORY)
+        if (!directory.isDirectory && !directory.mkdirs()) {
+            throw IOException("无法创建备份媒体目录：${directory.absolutePath}")
+        }
+        return directory
+    }
+
+    /** A safe, unique file name for one extracted media entry. */
+    private fun uniqueBackupMediaName(entryName: String, used: MutableSet<String>): String {
+        val basename = entryName.substringAfterLast('/')
+        val clean = basename
+            .filter { character -> character.isLetterOrDigit() || character in "._-" }
+            .take(120)
+            .ifEmpty { "media-${used.size + 1}" }
+        val dot = clean.lastIndexOf('.')
+        val stem = if (dot > 0) clean.substring(0, dot) else clean
+        val extension = if (dot > 0) clean.substring(dot) else ""
+        var candidate = clean
+        var suffix = 1
+        while (!used.add(candidate)) {
+            candidate = "$stem-$suffix$extension"
+            suffix += 1
+        }
+        return candidate
+    }
+
+    /** Byte length of a media source, or -1 when it cannot be measured. */
+    private fun backupMediaSize(source: String): Long = try {
+        when {
+            source.startsWith("content://") ||
+                source.startsWith("android.resource://") -> {
+                context.contentResolver
+                    .openAssetFileDescriptor(Uri.parse(source), "r")
+                    ?.use { descriptor ->
+                        if (descriptor.length >= 0L) descriptor.length else -1L
+                    } ?: -1L
+            }
+            source.startsWith("file://") -> {
+                val path = Uri.parse(source).path
+                if (path.isNullOrEmpty()) -1L
+                else File(path).takeIf { it.isFile }?.length() ?: -1L
+            }
+            source.startsWith("http://") || source.startsWith("https://") -> -1L
+            else -> File(source).takeIf { it.isFile }?.length() ?: -1L
+        }
+    } catch (error: Exception) {
+        -1L
+    }
+
+    /**
      * Reads [input] as UTF-8, refusing more than
      * [BACKUP_MAX_UNCOMPRESSED_BYTES] so an archive cannot expand without bound.
      */
@@ -2899,31 +3231,48 @@ class WallpaperModule(private val context: ReactApplicationContext) :
         throw IOException("没有可写的备份目录", lastFailure)
     }
 
+    /** Result of one backup ZIP build: the cache file plus media bookkeeping. */
+    private data class BuiltBackupZip(
+        val file: File,
+        val mediaCount: Int,
+        val missing: List<String>
+    )
+
     /**
-     * Builds the ZIP cache file for [exportBackupZip]: `backup.json` at the
-     * root, then the optional images from [imagesDir] under `images/`.
+     * Builds the ZIP cache file for [exportBackupZip] and
+     * [createBackupArchiveData]: `backup.json` at the root, then every
+     * referenced media file from [mediaArgument] under its `media/<id>.<ext>`
+     * entry. [mediaArgument] is normally the JSON media list; a plain directory
+     * path is accepted as the legacy `images/` form.
      *
      * The archive is assembled in the cache directory and only copied to the
      * public destination once it is complete, so a failed export never leaves a
      * half-written ZIP in Downloads.
      */
-    private fun buildBackupZip(json: String, imagesDir: String): File {
+    private fun buildBackupZip(json: String, mediaArgument: String): BuiltBackupZip {
         val directory = context.cacheDir
         if (!directory.isDirectory && !directory.mkdirs()) {
             throw IOException("无法创建备份缓存目录：${directory.absolutePath}")
         }
         val archive = File.createTempFile("wallflow-backup-", ".zip", directory)
         try {
+            val missing = mutableListOf<String>()
+            var mediaCount = 0
             ZipOutputStream(BufferedOutputStream(FileOutputStream(archive))).use { zip ->
                 zip.putNextEntry(
                     ZipEntry(BACKUP_JSON_ENTRY).apply { time = System.currentTimeMillis() }
                 )
                 zip.write(json.toByteArray(Charsets.UTF_8))
                 zip.closeEntry()
-                addBackupImages(zip, imagesDir)
+                mediaCount = if (mediaArgument.startsWith("[")) {
+                    addBackupMedia(zip, mediaArgument, missing)
+                } else {
+                    addBackupImages(zip, mediaArgument)
+                    0
+                }
             }
             if (archive.length() <= 0L) throw IOException("备份压缩包为空")
-            return archive
+            return BuiltBackupZip(archive, mediaCount, missing)
         } catch (error: Exception) {
             archive.delete()
             throw error
@@ -2931,19 +3280,153 @@ class WallpaperModule(private val context: ReactApplicationContext) :
     }
 
     /**
-     * Adds the image files of [imagesDir] to [zip] under `images/`.
+     * Adds the referenced media files to [zip] under their explicit entries.
      *
-     * Best effort by design: a missing directory simply contributes nothing.
-     * The count and the total byte size are bounded, so a huge image folder
-     * cannot produce an unbounded archive. A file that cannot be read fails the
-     * export instead of leaving a truncated entry that looks valid.
+     * Each file is first staged into a cache temp file, so an unreadable source
+     * is reported in [missing] instead of leaving a truncated ZIP entry. The
+     * count and total byte size are bounded. A write failure aborts the whole
+     * export (a corrupt archive must not be reported as a success).
      */
-    private fun addBackupImages(zip: ZipOutputStream, imagesDir: String) {
-        if (imagesDir.isEmpty()) return
+    private fun addBackupMedia(
+        zip: ZipOutputStream,
+        mediaJson: String,
+        missing: MutableList<String>
+    ): Int {
+        val entries = try {
+            JSONArray(mediaJson)
+        } catch (error: Exception) {
+            throw IOException("备份媒体清单无效", error)
+        }
+        var added = 0
+        var totalBytes = 0L
+        for (index in 0 until entries.length()) {
+            val item = entries.optJSONObject(index) ?: continue
+            val entryName = normalizeBackupEntry(item.optString("entry"))
+            val source = item.optString("uri").trim()
+            val kind = item.optString("kind", "image").lowercase(Locale.US)
+            if (entryName.isEmpty() || source.isEmpty()) {
+                missing.add(entryName.ifEmpty { "entry#$index" })
+                continue
+            }
+            if (!isSafeBackupMediaEntry(entryName)) {
+                missing.add(entryName)
+                continue
+            }
+            if (added >= BACKUP_MAX_MEDIA) {
+                missing.add(entryName)
+                continue
+            }
+            val staged = stageBackupMedia(source, entryName, kind)
+            if (staged == null) {
+                missing.add(entryName)
+                continue
+            }
+            try {
+                if (totalBytes + staged.length() > BACKUP_MAX_MEDIA_BYTES) {
+                    missing.add(entryName)
+                    continue
+                }
+                zip.putNextEntry(
+                    ZipEntry(entryName).apply { time = System.currentTimeMillis() }
+                )
+                FileInputStream(staged).use { input ->
+                    input.copyTo(zip, BACKUP_ZIP_BUFFER)
+                }
+                zip.closeEntry()
+                added += 1
+                totalBytes += staged.length()
+            } catch (error: Exception) {
+                throw IOException("无法写入备份媒体 $entryName", error)
+            } finally {
+                staged.delete()
+            }
+        }
+        if (added > 0) Log.i(TAG, "backup zip includes $added media file(s)")
+        return added
+    }
+
+    /** Copies one referenced still / clip to a cache file, or null when unreadable. */
+    private fun stageBackupMedia(source: String, entryName: String, kind: String): File? {
+        val temporary = try {
+            File.createTempFile("wallflow-media-", ".bin", context.cacheDir)
+        } catch (error: Exception) {
+            Log.w(TAG, "could not create a backup media temp file", error)
+            return null
+        }
+        try {
+            FileOutputStream(temporary).use { output ->
+                if (kind == "video") {
+                    copyVideoInto(source, output)
+                } else {
+                    copyImageInto(source, backupImageMime(source, entryName), output)
+                }
+            }
+            if (temporary.length() <= 0L) {
+                temporary.delete()
+                return null
+            }
+            return temporary
+        } catch (error: Exception) {
+            temporary.delete()
+            Log.w(TAG, "could not stage backup media $source", error)
+            return null
+        } catch (error: OutOfMemoryError) {
+            temporary.delete()
+            Log.e(TAG, "backup media is too large: $source", error)
+            return null
+        } catch (error: Throwable) {
+            temporary.delete()
+            Log.w(TAG, "could not stage backup media $source", error)
+            return null
+        }
+    }
+
+    /** The mime used by the re-encode fallback of [copyImageInto]. */
+    private fun backupImageMime(source: String, entryName: String): String {
+        if (source.startsWith("content://")) {
+            try {
+                val declared = context.contentResolver.getType(Uri.parse(source))
+                if (!declared.isNullOrEmpty() && isConcreteImageMime(declared)) return declared
+            } catch (error: Exception) {
+                Log.w(TAG, "could not read the media mime for $source", error)
+            }
+        }
+        val extension = entryName.substringAfterLast('.', "").lowercase(Locale.US)
+        return when (extension) {
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            "bmp" -> "image/bmp"
+            else -> "image/jpeg"
+        }
+    }
+
+    /** Normalises a ZIP entry name to forward slashes with no root slash. */
+    private fun normalizeBackupEntry(raw: String): String =
+        raw.replace('\\', '/').trim().trimStart('/')
+
+    /** Only entries under `media/` without traversal segments may be written. */
+    private fun isSafeBackupMediaEntry(entryName: String): Boolean {
+        if (!entryName.startsWith("$BACKUP_MEDIA_ENTRY/")) return false
+        val name = entryName.removePrefix("$BACKUP_MEDIA_ENTRY/")
+        if (name.isEmpty()) return false
+        val segments = name.split('/')
+        if (segments.any { segment -> segment.isEmpty() || segment == "." || segment == ".." }) {
+            return false
+        }
+        return name.none { character -> character == '\u0000' }
+    }
+
+    /**
+     * Adds the image files of [imagesDir] to [zip] under `images/` — the legacy
+     * pre-media layout. Returns the number of files added.
+     */
+    private fun addBackupImages(zip: ZipOutputStream, imagesDir: String): Int {
+        if (imagesDir.isEmpty()) return 0
         val directory = File(imagesDir)
         if (!directory.isDirectory) {
             Log.w(TAG, "backup images directory does not exist: $imagesDir")
-            return
+            return 0
         }
 
         val images = directory.listFiles().orEmpty()
@@ -2976,6 +3459,7 @@ class WallpaperModule(private val context: ReactApplicationContext) :
             }
         }
         if (added > 0) Log.i(TAG, "backup zip includes $added image(s)")
+        return added
     }
 
     /** Whether [name] has one of the image extensions the brush knows. */
@@ -4310,8 +4794,12 @@ class WallpaperModule(private val context: ReactApplicationContext) :
         private const val BACKUP_JSON_ENTRY = "backup.json"
         /** Folder under Downloads that holds exported ZIP backups. */
         private const val BACKUP_FOLDER_NAME = "WallFlow"
-        /** Images found in `imagesDir` are stored under this ZIP folder. */
+        /** Legacy images found in `imagesDir` are stored under this ZIP folder. */
         private const val BACKUP_IMAGES_ENTRY = "images"
+        /** Folder of the referenced images / clips in a media-aware backup ZIP. */
+        private const val BACKUP_MEDIA_ENTRY = "media"
+        /** App-private folder restored media is copied into (`files/backup-media`). */
+        private const val BACKUP_MEDIA_DIRECTORY = "backup-media"
         /** Request code for the backup picker; any value private to this module. */
         private const val REQUEST_OPEN_BACKUP = 4701
         /** Request code for the ZIP backup picker. */
@@ -4323,14 +4811,20 @@ class WallpaperModule(private val context: ReactApplicationContext) :
          * zip-bomb guard for an archive picked from anywhere on the device.
          */
         private const val BACKUP_MAX_UNCOMPRESSED_BYTES = 32L * 1024 * 1024
-        /** Refuse a picked archive larger than 64MB before it is ever opened. */
-        private const val BACKUP_MAX_ARCHIVE_BYTES = 64L * 1024 * 1024
+        /** Refuse a picked archive larger than 2GB before it is ever opened. */
+        private const val BACKUP_MAX_ARCHIVE_BYTES = 2L * 1024 * 1024 * 1024
         /** At most this many entries are inspected in a picked ZIP. */
-        private const val BACKUP_MAX_ENTRIES = 512
-        /** At most this many images are added to an exported ZIP. */
+        private const val BACKUP_MAX_ENTRIES = 4096
+        /** At most this many images are added to an exported ZIP (legacy path). */
         private const val BACKUP_MAX_IMAGES = 500
-        /** At most this many image bytes are added to an exported ZIP. */
+        /** At most this many image bytes are added to an exported ZIP (legacy path). */
         private const val BACKUP_MAX_IMAGE_BYTES = 512L * 1024 * 1024
+        /** At most this many referenced stills / clips are added to a backup ZIP. */
+        private const val BACKUP_MAX_MEDIA = 2000
+        /** At most this many bytes of referenced media are added to / extracted from a ZIP. */
+        private const val BACKUP_MAX_MEDIA_BYTES = 2L * 1024 * 1024 * 1024
+        /** Refuse a single extracted media entry beyond this size. */
+        private const val BACKUP_MAX_MEDIA_FILE_BYTES = 1L * 1024 * 1024 * 1024
         /** Stream buffer for ZIP entries, image copies and the picked document. */
         private const val BACKUP_ZIP_BUFFER = 64 * 1024
         /** Every ZIP starts with `PK`; a JSON document never does. */
@@ -4385,18 +4879,6 @@ class WallpaperModule(private val context: ReactApplicationContext) :
          * true), never as a rejected promise.
          */
         private const val NEEDS_USER_PICK = "needs_user_pick"
-        /**
-         * Keys a map-shaped [setLiveWallpaper] argument may use for the clip,
-         * most specific first. `uri` / `path` also accept a bare uri string of
-         * the plain one-value call.
-         */
-        private val LIVE_VIDEO_KEYS = arrayOf(
-            "videoUri", "video", "clip", "uri", "source", "path"
-        )
-        /** Keys a map-shaped [setLiveWallpaper] argument may use for the still. */
-        private val LIVE_STILL_KEYS = arrayOf(
-            "stillUri", "still", "imageUri", "image", "photo", "poster"
-        )
         /** A source with one of these extensions is a clip, not a still. */
         private val VIDEO_EXTENSIONS = listOf(
             ".mp4", ".m4v", ".mov", ".3gp", ".3g2", ".webm", ".mkv", ".avi"

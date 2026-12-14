@@ -302,7 +302,7 @@ const PoolsTopbar = memo(function PoolsTopbarView({
       right={
         <Pressable
           style={({ pressed }) => [styles.gear, pressed && styles.gearPressed]}
-          hitSlop={10}
+          hitSlop={24}
           onPress={onSettings}
           accessibilityRole="button"
           accessibilityLabel={t('pools.settingsA11y')}

@@ -40,6 +40,14 @@ export const zh = {
     rulesCount: '{count} 条',
   },
 
+  time: {
+    label: '时间',
+    title: '{label}时间',
+    openHint: '打开系统时间选择器',
+    confirm: '确定',
+    done: '完成',
+  },
+
   home: {
     settingsA11y: '设置',
     settingsHint: '打开设置页',
@@ -62,6 +70,30 @@ export const zh = {
     allPhotos: '全部照片',
     rotated: '已切换到下一张',
     applyFailed: '写入壁纸失败，请检查系统权限',
+  },
+
+  pool: {
+    nameLabel: '专辑名称',
+    namePlaceholder: '例如：晨光',
+    nameRequired: '请输入专辑名称',
+    createTitle: '新建专辑',
+    create: '新建',
+    importFromAlbum: '从相册导入',
+    archive: '归档',
+    archivedToast: '已归档 {count} 张',
+    rename: '重命名',
+    deleteAlbum: '删除专辑',
+    deleteMessage: '删除「{name}」？专辑内的壁纸不会被删除。',
+    fallbackName: '专辑',
+    manageA11y: '管理专辑',
+    importImagesA11y: '导入图片',
+    importUnreadable: '无法读取该图片',
+    importUnreadableSelection: '无法读取选择的图片',
+    nothingToImport: '没有可导入的图片',
+    importing: '正在导入…',
+    importFailed: '导入失败，请重试',
+    imported: '已导入 {count} 张',
+    importedPartial: '已导入 {imported} 张，{failed} 张失败',
   },
 
   rules: {
@@ -89,6 +121,16 @@ export const zh = {
       hoursAgo: '{count} 小时前',
       daysAgo: '{count} 天前',
       date: '{month}月{day}日',
+    },
+  },
+
+  logs: {
+    emptyTitle: '还没有执行记录',
+    emptyHint: '规则触发或手动执行后会出现在这里',
+    kind: {
+      rule: '规则触发',
+      manual: '手动执行',
+      skipped: '已跳过',
     },
   },
 
@@ -134,6 +176,7 @@ export const zh = {
       sunrise: '每天日出时切换',
       sunset: '每天日落时切换',
       unlock: '每次解锁时切换',
+      parallax: '设为陀螺仪壁纸',
       auto: '自动切换壁纸',
     },
     name: {
@@ -147,6 +190,7 @@ export const zh = {
       sunrise: '日出切换',
       sunset: '日落切换',
       unlock: '每次解锁切换',
+      parallax: '陀螺仪壁纸',
       auto: '自动切换壁纸',
     },
     enableRule: '启用规则',
@@ -173,6 +217,12 @@ export const zh = {
     screensLabel: '作用屏幕',
     enableLabel: '启用规则',
     nextLabel: '下次触发',
+    a11y: {
+      decreaseInterval: '减少间隔',
+      intervalValue: '间隔数值',
+      increaseInterval: '增加间隔',
+      weekday: '星期{day}',
+    },
     trigger: {
       daily: '每天',
       interval: '间隔',
@@ -183,6 +233,7 @@ export const zh = {
       bluetooth: '蓝牙',
       unlock: '解锁',
       sunrise: '日出日落',
+      parallax: '陀螺仪壁纸',
     },
     unit: {
       minute: '分钟',
@@ -222,6 +273,7 @@ export const zh = {
     interval: {
       minutes: '每 {minutes} 分钟',
       hours: '每 {hours} 小时',
+      empty: '未填写间隔',
     },
     error: {
       nameRequired: '请输入规则名称',
@@ -232,6 +284,10 @@ export const zh = {
       wifiTooLong: 'Wi-Fi 名称最多 32 个字符',
       bluetoothRequired: '请输入蓝牙设备名称',
       bluetoothTooLong: '蓝牙设备名称最多 32 个字符',
+      wifiUnreadable:
+        '读不到当前 Wi-Fi 名称（需要系统接口与定位权限），请手动填写',
+      bluetoothUnreadable:
+        '读不到当前蓝牙名称（需要系统接口与蓝牙权限），请手动填写',
     },
     delete: {
       title: '删除规则',
@@ -252,9 +308,31 @@ export const zh = {
       sunrise: '每天{event}时刻切换一次（按坐标本地计算，每天 0 点重新排期）。',
       screenOff: '每次熄屏时切换一次（亮屏后看到新图）。',
       unlock: '每次解锁时切换一次。',
+      batteryAt: '低于 {percent}% 时',
+      wifiAt: '连接「{ssid}」时',
+      wifiAtGeneric: '连接 Wi-Fi 时',
+      parallax:
+        '在规则详情里点「设为壁纸」后，立即把「陀螺仪壁纸」页保存的照片设为壁纸；不看时间，也不会打开系统壁纸选择器。应用启动或切换壁纸后会再次应用。',
     },
     hint: {
       screens: '保存后在规则详情里添加锁屏和主屏的图片。',
+      intervalStored: '按分钟保存在规则里：等于 {minutes} 分钟。',
+      intervalMin: '最短 1 分钟。',
+      intervalRequired: '请输入切换间隔。',
+      dailyTime: '点按使用系统时间选择器，24 小时制，可以选到每一分钟。',
+      weekdayTime:
+        '在选中的星期，到这个时刻切换一次；点按选择时间，可以选到每一分钟。',
+      battery:
+        '电量从阈值以上降到阈值以下时切换一次，不看手机是否在充电。触发后要等电量回到 {reset}% 以上才会再次触发；当前电量会写在“自动化自检”的日志里。',
+      wifi: '连接这个网络时切换一次；名称要和系统里显示的 SSID 完全一致。读取网络名称需要定位权限，读不到时“自动化自检”的日志会写明原因，而且只写一次。',
+      bluetooth:
+        '连接到这个蓝牙设备时切换一次；名称要和系统蓝牙设置里显示的完全一致。读取设备名需要蓝牙权限。',
+      sunrise:
+        '按当天的本地{event}时刻切换一次，时刻按坐标计算（未设坐标时回退 06:30 / 18:30）；每天 0 点会重新计算并重新排期。',
+      parallax:
+        '在规则详情里点「设为壁纸」时，立即把本规则选择的照片设为陀螺仪壁纸，并一直保持；不打开系统壁纸选择器，也不看时间或星期。应用启动、切换壁纸或保存规则后会重新应用一次。',
+      screen:
+        '每次熄屏时换一张壁纸，解锁后就能看到新图；只是点亮屏幕或打开应用不会切换。',
     },
   },
 
@@ -335,6 +413,20 @@ export const zh = {
     dontNeed: '不用了',
     unknown: '未知',
     nonAndroid: '非 Android 设备',
+    oem: {
+      xiaomi: '小米',
+      huawei: '华为',
+      honor: '荣耀',
+      oppo: 'OPPO',
+      realme: 'realme',
+      oneplus: '一加',
+      vivo: 'vivo',
+      samsung: '三星',
+      google: 'Google',
+      motorola: '摩托罗拉',
+      meizu: '魅族',
+      sony: '索尼',
+    },
     notes: {
       granted: '「{title}」已授权',
       notNeeded: '「{title}」在这一版本上无需单独授权',
@@ -401,6 +493,61 @@ export const zh = {
     },
   },
 
+  diagnostics: {
+    title: '自动化自检',
+    refresh: '重新检测',
+    checking: '检测中…',
+    testing: '正在安排…',
+    testAction: '20 秒后测试触发',
+    testScheduled: '已安排 {seconds} 秒后测试触发',
+    testFailed: '测试触发失败：{detail}',
+    copyReport: '复制报告',
+    copied: '已复制',
+    copyFailed: '复制失败：剪贴板不可用',
+    notChecked: '尚未检测',
+    checkedAt: '检测于 {time}',
+    unknown: '未知',
+    yes: '是',
+    no: '否',
+    unknownError: '未知错误',
+    testAlarm: '测试闹钟',
+    scheduledEmpty: '没有已排闹钟',
+    scheduledCount: '{count} 个',
+    noFixedTime: '无固定时间',
+    nativeLogUnavailable: '原生日志不可用',
+    logEmpty: '暂无日志',
+    lastLines: '最后 {count} 行',
+    unknownWith: '未知（{detail}）',
+    statusA11y: '{label}：{status}',
+    footnote: '原生方法缺失时显示 未知，不会把未确认的状态当成已开启。',
+    exactAlarm: '精确闹钟',
+    notifications: '通知',
+    battery: '电池优化已忽略',
+    foregroundService: '前台服务运行中',
+    trigger: {
+      parallax: '陀螺仪壁纸',
+    },
+    relative: {
+      event: '事件触发',
+      soon: '即将触发',
+      seconds: '{seconds} 秒后',
+      minutes: '{minutes} 分钟后',
+      hours: '{hours} 小时后',
+      days: '{days} 天后',
+    },
+    section: {
+      permissions: '权限',
+      service: '服务',
+      scheduled: '已排闹钟',
+      log: '最近日志',
+    },
+    report: {
+      title: 'WallFlow 自动化自检',
+      checkedAt: '检测时间: {time}',
+      line: '{label}: {value}',
+    },
+  },
+
   onboarding: {
     pages: {
       import: {
@@ -432,21 +579,93 @@ export const zh = {
     pageA11y: '第 {current} 页，共 {total} 页',
   },
 
+  coach: {
+    homeCarousel: {
+      title: '滑动浏览壁纸',
+      text: '左右滑动挑一张卡，点开可以全屏预览、调整画面，再设为主屏或锁屏。',
+    },
+    homeCard: {
+      title: '当前壁纸',
+      text: '这一行是现在的主屏和锁屏；右下角的两个圆钮换下一张、随机换一张。',
+    },
+    homeTabbar: {
+      title: '底部导航',
+      text: '在这里切换首页、专辑和规则；点 + 随时导入新壁纸或新建专辑。',
+    },
+    poolsNew: {
+      title: '新建专辑',
+      text: '点 + 新建专辑，把同一组壁纸收在一起；规则可以只轮换某个专辑里的图。',
+    },
+    poolsAllPhotos: {
+      title: '全部照片',
+      text: '点这里打开整个库的缩略图墙，可以筛选、长按多选，一次处理一批图。',
+    },
+    photosFilter: {
+      title: '筛选照片',
+      text: '按来源、排序和专辑过滤这面墙；条件选好后点「应用」才会生效。',
+    },
+    rulesAdd: {
+      title: '新建规则',
+      text: '点 + 创建一条规则：选触发条件和要轮换的图片，到点由后台服务自动换图。',
+    },
+    rulesSwitch: {
+      title: '启用规则',
+      text: '卡片右上角的小圆点是这条规则的开关，点一下就能让它生效或暂停。',
+    },
+    settingsBackup: {
+      title: '备份与恢复',
+      text: '把整个库导出成一份 JSON 备份，换机或重装后用「从文件恢复」找回。',
+    },
+    previewApply: {
+      title: '设为壁纸',
+      text: '点这个按钮选主屏、锁屏或两者；写进系统之前先把构图调好。',
+    },
+    skip: '跳过',
+    skipHint: '不再显示新手引导',
+  },
+
   parallax: {
-    title: '光栅壁纸',
+    title: '陀螺仪壁纸',
     backA11y: '返回',
     cardTitle: '选择 1-6 张图片，倾斜手机会产生立体位移效果。',
     cardHint: '系统限制：动态壁纸会同时用于桌面与锁屏。',
     limitHint: '最多选择 6 张',
     emptyTitle: '还没有壁纸',
-    emptyText: '从相册导入几张图片后，就可以在这里拼出光栅壁纸。',
+    emptyText: '从相册导入几张图片后，就可以在这里拼出陀螺仪壁纸。',
     selectedCount: '已选 {count}/{max}',
-    apply: '设为光栅壁纸',
+    apply: '设为陀螺仪壁纸',
+    applyWallpaper: '设为壁纸',
     applying: '设置中…',
-    applyA11y: '设为光栅壁纸',
-    statusPicker: '已在系统面板中选择「WallFlow 光栅」即可生效',
-    statusApplied: '已启用',
+    applyA11y: '设为陀螺仪壁纸',
+    target: {
+      lock: '仅锁屏',
+      home: '仅主屏',
+      both: '锁屏 + 主屏',
+    },
+    stateUnset: '未设为壁纸',
+    stateActive: '正在使用',
+    statusPicker: '已在系统面板中选择「WallFlow 陀螺仪」即可生效',
+    statusApplied: '已设为陀螺仪壁纸',
+    statusNeedsConfirm:
+      '已先设为静态壁纸；动态效果还需在系统动态壁纸选择器中确认一次',
     statusFailed: '设置失败，请稍后重试',
+  },
+
+  parallaxPreview: {
+    openA11y: '预览陀螺仪壁纸',
+    backA11y: '返回',
+    hint: '倾斜手机时壁纸会随方向翻页（系统动态壁纸）',
+    enable: '启用陀螺仪壁纸',
+    applying: '启用中…',
+    enableA11y: '启用陀螺仪壁纸',
+    confirmLive: '去系统确认动态壁纸',
+    confirmLiveA11y: '去系统确认动态壁纸',
+    statusApplied: '已设为陀螺仪壁纸',
+    statusNeedsConfirm:
+      '已先设为静态壁纸；动态效果还需在系统动态壁纸选择器中确认一次',
+    statusPicker: '请在系统面板中选择「WallFlow 陀螺仪」完成启用',
+    statusFailed: '设置失败，请稍后重试',
+    empty: '这条规则还没有可预览的图片',
   },
 
   photos: {
@@ -510,7 +729,7 @@ export const zh = {
     rows: {
       sync: '云同步',
       language: '系统语言',
-      parallax: '光栅壁纸',
+      parallax: '陀螺仪壁纸',
       appearance: '外观自定义',
       quality: '壁纸质量',
       rules: '规则自定义',
@@ -571,12 +790,33 @@ export const zh = {
       server: '服务器地址',
       username: '用户名',
       password: '密码',
+      urlPlaceholder: 'https://dav.example.com/backup.zip',
+      userPlaceholder: '用户名',
+      passwordPlaceholder: '••••••••',
       autoSync: '自动同步',
       lastSync: '上次同步',
       never: '从未同步',
       syncNow: '立即同步',
-      needUrl: '请先填写地址',
+      uploadNow: '立即上传',
+      downloadNow: '立即下载',
+      uploading: '正在上传备份…',
+      downloading: '正在下载并恢复…',
+      uploadDone: '已上传 {wallpapers} 张壁纸、{media} 个媒体文件',
+      downloadDone:
+        '已从云端恢复：{wallpapers} 张壁纸、{pools} 个专辑、{poolItems} 条专辑条目、{rules} 条规则、{media} 个媒体文件',
+      uploadFailed: '上传失败：{detail}',
+      downloadFailed: '下载失败：{detail}',
+      needUrl: '请先填写服务器地址',
       saved: '已保存',
+      idle: '填写 WebDAV 备份文件地址后，可立即上传或下载。',
+      errors: {
+        noBridge: '当前版本不支持云同步',
+        buildFailed: '无法生成备份压缩包',
+        http: '服务器返回 HTTP {status}',
+        network: '网络请求失败，请检查地址和网络连接',
+        emptyDownload: '服务器返回了空备份',
+        restoreFailed: '下载的备份无法恢复：{detail}',
+      },
     },
     appearance: {
       brandColor: '品牌色',
@@ -633,24 +873,78 @@ export const zh = {
       status: '状态',
       exportZip: '导出为 ZIP',
       restore: '从备份恢复',
-      zipNote: 'ZIP 根目录包含 backup.json，恢复时 .zip 与 .json 均可读取。',
+      zipNote:
+        'ZIP 内含 backup.json 以及 media/ 下的图片与视频，.zip 与 .json 备份均可恢复。',
       confirmNote:
-        '将用这份备份替换当前数据（{wallpapers} 张壁纸、{pools} 个专辑、{rules} 条规则），此操作不可撤销。',
-      confirmNote2: '恢复只写回库数据；壁纸图片仍按原有 uri 留在设备上。',
+        '将用这份备份替换当前数据（{wallpapers} 张壁纸、{pools} 个专辑、{poolItems} 条专辑条目、{rules} 条规则、{media} 个媒体文件），此操作不可撤销。',
+      confirmNote2:
+        '恢复会同时把备份里的图片/视频复制回应用存储并重写 uri；缺失的媒体会在下方列出。',
       keepData: '保留当前数据',
       confirmRestore: '确认恢复',
       exporting: '正在打包 ZIP…',
       selecting: '选择备份文件…',
+      restoring: '正在恢复…',
       idle: '支持 .zip 与 .json 备份',
-      exportDone: '已导出 {count} 张壁纸 → {path}',
+      exportDone: '已导出 {count} 张壁纸、{media} 个媒体文件 → {path}',
       exportFailed: '导出失败：{detail}',
-      readDone: '已读取备份：{wallpapers} 张壁纸、{pools} 个专辑、{rules} 条规则',
+      readDone:
+        '已读取备份：{wallpapers} 张壁纸、{pools} 个专辑、{poolItems} 条专辑条目、{rules} 条规则、{media} 个媒体文件',
       cancelled: '已取消',
       readFailed: '读取失败：{detail}',
       restoreCancelled: '已取消恢复',
-      restoreDone: '已恢复 {wallpapers} 张壁纸、{pools} 个专辑、{rules} 条规则',
+      restoreDone:
+        '已恢复 {wallpapers} 张壁纸、{pools} 个专辑、{poolItems} 条专辑条目、{rules} 条规则、{media} 个媒体文件',
       restoreFailed: '恢复失败：{detail}',
+      missingMedia:
+        '{count} 个被引用的媒体文件在备份中缺失，未恢复：{names}',
       unknownError: '未知错误',
+      fields: {
+        wallpapers: '壁纸',
+        pools: '专辑',
+        poolItems: '专辑条目',
+        rules: '规则',
+        media: '媒体文件',
+        settings: '设置',
+      },
+      errors: {
+        noExportBridge: '当前版本没有接入备份导出模块，无法写入 ZIP 备份',
+        noArchiveBridge: '当前版本无法生成云端备份压缩包',
+        noDataImport: '当前版本无法恢复云端备份',
+        exportFailed: '导出备份失败',
+        noWallpaperBridge:
+          '当前版本没有接入壁纸导出模块，无法写入系统「图片」目录',
+        noWallpapers: '没有可导出的壁纸：图库还是空的',
+        noSelectedWallpapers: '没有可导出的壁纸：所选壁纸不在当前图库中',
+        exportWallpapersFailed: '导出壁纸失败',
+        noImportBridge: '当前版本没有接入备份导入模块，无法打开文件选择器',
+        readInvalid: '读取备份失败：文件内容无效',
+        empty: '备份文件为空',
+        emptyBackup: '备份文件为空',
+        readFailed: '读取备份失败',
+        invalidJson: '备份文件不是有效的 JSON',
+        rootNotObject: '备份的根节点不是对象',
+        missingList: '备份缺少{field}列表',
+        badEntry: '备份中的{field}第 {index} 项无效或缺少必填字段',
+        schemaInvalid: '备份的格式版本无效，无法恢复',
+        schemaNewer:
+          '备份由更新版本的应用导出（格式 v{schema}），当前版本只支持 v{supported}，请先升级应用',
+        restoreFailed: '恢复失败',
+      },
+      warnings: {
+        poolItems: '有 {count} 条专辑条目指向图库中不存在的壁纸（已保留，未丢弃）',
+        poolItemsPool: '有 {count} 条专辑条目指向备份中不存在的专辑（已保留）',
+        ruleImages: '有 {count} 处规则引用指向图库中不存在的壁纸（已保留）',
+        activeMissing: '备份中记录的当前壁纸不在图库中，已清除',
+        ruleFires: '已丢弃 {count} 条不属于备份规则的触发记录',
+        framing: '有 {count} 张壁纸的取景无法恢复',
+        flags: '无法恢复引导/新手标记',
+        badFraming: '壁纸 {id} 的取景无效，已忽略',
+        unreferencedMedia: '压缩包中有 {count} 个媒体文件未被 backup.json 引用',
+        ignoredEntries: '压缩包中有 {count} 个条目不属于备份格式，已忽略',
+      },
+      ruleFallbackName: '规则 {index}',
+      defaultFolder: '系统「下载」目录',
+      defaultPicturesFolder: '系统「图片」/WallFlow',
     },
     license: {
       status: '状态',
@@ -671,7 +965,7 @@ export const zh = {
       },
     },
     premium: {
-      line1: '光栅（动态视差）壁纸是 Pro 功能：最多叠加 6 张图片，倾斜手机时产生立体位移。',
+      line1: '陀螺仪壁纸（动态视差）是 Pro 功能：最多叠加 6 张图片，倾斜手机时产生立体位移。',
       line2: '当前为免费版。激活后即可使用；激活完全离线，不会联网。',
       openLicense: '打开许可证',
     },

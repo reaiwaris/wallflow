@@ -60,6 +60,7 @@ import {
   type ScheduledRule,
   type ScheduledTrigger,
 } from '../native/rules';
+import { useT, type TFunction } from '../i18n';
 import { colors, radius, space } from '../theme';
 import type { RootStackParamList } from '../../App';
 
@@ -131,39 +132,42 @@ function clockText(at: number): string {
  * The next fire time as a short relative label — "45 秒后", "12 分钟后".
  * An event-driven rule has no alarm (`at === 0`) and says so instead.
  */
-function relativeText(at: number): string {
-  if (!(at > 0)) return '事件触发';
+function relativeText(at: number, t: TFunction): string {
+  if (!(at > 0)) return t('diagnostics.relative.event');
   const diff = at - Date.now();
-  if (diff <= 0) return '即将触发';
+  if (diff <= 0) return t('diagnostics.relative.soon');
   const seconds = Math.ceil(diff / 1000);
-  if (seconds < 60) return `${seconds} 秒后`;
+  if (seconds < 60) return t('diagnostics.relative.seconds', { seconds });
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes} 分钟后`;
+  if (minutes < 60) return t('diagnostics.relative.minutes', { minutes });
   const hours = Math.floor(minutes / 60);
-  if (hours < 24) return `${hours} 小时后`;
-  return `${Math.floor(hours / 24)} 天后`;
+  if (hours < 24) return t('diagnostics.relative.hours', { hours });
+  return t('diagnostics.relative.days', { days: Math.floor(hours / 24) });
 }
 
-const TRIGGER_LABEL: Record<ScheduledTrigger, string> = {
-  daily: '每天',
-  interval: '间隔',
-  screen: '亮屏',
-  battery: '电量',
-  weekday: '工作日',
-  wifi: 'Wi-Fi',
-  parallax: '光栅',
-  sunrise: '日出日落',
+const TRIGGER_LABEL_KEY: Record<ScheduledTrigger, string> = {
+  daily: 'editor.trigger.daily',
+  interval: 'editor.trigger.interval',
+  screen: 'editor.trigger.screen',
+  battery: 'editor.trigger.battery',
+  weekday: 'rule.workdays',
+  wifi: 'editor.trigger.wifi',
+  parallax: 'diagnostics.trigger.parallax',
+  sunrise: 'editor.trigger.sunrise',
 };
 
-function triggerText(rule: ScheduledRule): string {
-  return rule.trigger ? TRIGGER_LABEL[rule.trigger] : '未知';
+function triggerText(rule: ScheduledRule, t: TFunction): string {
+  const key = rule.trigger ? TRIGGER_LABEL_KEY[rule.trigger] : undefined;
+  return t(key ?? 'diagnostics.unknown');
 }
 
 /** A scheduled rule's name, with a readable fallback for a debug-only id. */
-function scheduledName(rule: ScheduledRule): string {
+function scheduledName(rule: ScheduledRule, t: TFunction): string {
   const name = rule.name?.trim();
   if (name) return name;
-  return /test/i.test(rule.id) ? '测试闹钟' : '未知';
+  return /test/i.test(rule.id)
+    ? t('diagnostics.testAlarm')
+    : t('diagnostics.unknown');
 }
 
 /** One permission status → the page's 是 / 否 / 未知. */
@@ -173,65 +177,78 @@ function permissionFlag(status: PermissionStatus): Flag {
   return null;
 }
 
-function flagText(flag: Flag): string {
-  if (flag === null) return '未知';
-  return flag ? '是' : '否';
+function flagText(flag: Flag, t: TFunction): string {
+  if (flag === null) return t('diagnostics.unknown');
+  return flag ? t('diagnostics.yes') : t('diagnostics.no');
 }
 
 /** `error: unknown` → a short line for the copy report. */
-function errorText(error: unknown): string {
+function errorText(error: unknown, t: TFunction): string {
   if (error instanceof Error)
-    return error.message.trim() || error.name || '未知错误';
+    return error.message.trim() || error.name || t('diagnostics.unknownError');
   if (typeof error === 'string' && error.trim()) return error.trim();
-  return '未知错误';
+  return t('diagnostics.unknownError');
 }
 
 /**
  * The complete clipboard report. Kept as one pure function so the copy button
  * always mirrors exactly what the screen shows, including 未知 values.
  */
-function buildReport(snapshot: Snapshot): string {
+function buildReport(snapshot: Snapshot, t: TFunction): string {
   const exactAlarm = permissionFlag(snapshot.permissions.exactAlarm);
   const notifications = permissionFlag(snapshot.permissions.notifications);
   const battery = permissionFlag(snapshot.permissions.battery);
 
+  const line = (labelKey: string, value: string) =>
+    t('diagnostics.report.line', { label: t(labelKey), value });
+
   const lines: string[] = [
-    'WallFlow 自动化自检',
-    `检测时间: ${
-      snapshot.checkedAt > 0 ? clockText(snapshot.checkedAt) : '尚未检测'
-    }`,
+    t('diagnostics.report.title'),
+    t('diagnostics.report.checkedAt', {
+      time:
+        snapshot.checkedAt > 0
+          ? clockText(snapshot.checkedAt)
+          : t('diagnostics.notChecked'),
+    }),
     '',
-    '权限',
-    `精确闹钟: ${flagText(exactAlarm)}`,
-    `通知: ${flagText(notifications)}`,
-    `电池优化已忽略: ${flagText(battery)}`,
+    t('diagnostics.section.permissions'),
+    line('diagnostics.exactAlarm', flagText(exactAlarm, t)),
+    line('diagnostics.notifications', flagText(notifications, t)),
+    line('diagnostics.battery', flagText(battery, t)),
     '',
-    '服务',
-    `前台服务运行中: ${flagText(snapshot.service)}`,
+    t('diagnostics.section.service'),
+    line('diagnostics.foregroundService', flagText(snapshot.service, t)),
     '',
-    '已排闹钟',
+    t('diagnostics.section.scheduled'),
   ];
 
   if (snapshot.scheduledError) {
-    lines.push(`未知（${snapshot.scheduledError}）`);
+    lines.push(
+      t('diagnostics.unknownWith', { detail: snapshot.scheduledError }),
+    );
   } else if (snapshot.scheduled.length === 0) {
-    lines.push('没有已排闹钟');
+    lines.push(t('diagnostics.scheduledEmpty'));
   } else {
     snapshot.scheduled.forEach(rule => {
       lines.push(
-        `${scheduledName(rule)} · ${triggerText(rule)} · ${relativeText(
+        `${scheduledName(rule, t)} · ${triggerText(rule, t)} · ${relativeText(
           rule.at,
+          t,
         )}`,
       );
     });
   }
 
-  lines.push('', '最近日志');
+  lines.push('', t('diagnostics.section.log'));
 
   if (snapshot.log.source === 'none') {
-    lines.push(`未知（${snapshot.log.error ?? '原生日志不可用'}）`);
+    lines.push(
+      t('diagnostics.unknownWith', {
+        detail: snapshot.log.error ?? t('diagnostics.nativeLogUnavailable'),
+      }),
+    );
   } else if (snapshot.log.lines.length === 0) {
-    lines.push('暂无日志');
+    lines.push(t('diagnostics.logEmpty'));
   } else {
     lines.push(...snapshot.log.lines);
   }
@@ -262,6 +279,7 @@ function Section({
 }
 
 function StatusRow({ label, flag }: { label: string; flag: Flag }) {
+  const t = useT();
   const badgeStyle =
     flag === true
       ? styles.badgeOn
@@ -279,29 +297,33 @@ function StatusRow({ label, flag }: { label: string; flag: Flag }) {
     <View
       style={styles.statusRow}
       accessible
-      accessibilityLabel={`${label}：${flagText(flag)}`}
+      accessibilityLabel={t('diagnostics.statusA11y', {
+        label,
+        status: flagText(flag, t),
+      })}
     >
       <Text style={styles.statusLabel}>{label}</Text>
       <View style={[styles.badge, badgeStyle]}>
-        <Text style={[styles.badgeText, inkStyle]}>{flagText(flag)}</Text>
+        <Text style={[styles.badgeText, inkStyle]}>{flagText(flag, t)}</Text>
       </View>
     </View>
   );
 }
 
 function ScheduledRow({ rule }: { rule: ScheduledRule }) {
+  const t = useT();
   return (
     <View style={styles.scheduledRow}>
       <View style={styles.scheduledText}>
         <Text style={styles.scheduledName} numberOfLines={1}>
-          {scheduledName(rule)}
+          {scheduledName(rule, t)}
         </Text>
         <Text style={styles.scheduledMeta} numberOfLines={1}>
-          {triggerText(rule)} ·{' '}
-          {rule.at > 0 ? clockText(rule.at) : '无固定时间'}
+          {triggerText(rule, t)} ·{' '}
+          {rule.at > 0 ? clockText(rule.at) : t('diagnostics.noFixedTime')}
         </Text>
       </View>
-      <Text style={styles.scheduledNext}>{relativeText(rule.at)}</Text>
+      <Text style={styles.scheduledNext}>{relativeText(rule.at, t)}</Text>
     </View>
   );
 }
@@ -312,6 +334,7 @@ export default function DiagnosticsScreen() {
   const navigation =
     useNavigation<NativeStackNavigationProp<RootStackParamList>>();
   const insets = useSafeAreaInsets();
+  const t = useT();
 
   const [snapshot, setSnapshot] = useState<Snapshot>(emptySnapshot);
   const [refreshing, setRefreshing] = useState(true);
@@ -355,7 +378,7 @@ export default function DiagnosticsScreen() {
     } catch (error) {
       next = {
         ...emptySnapshot(),
-        scheduledError: errorText(error),
+        scheduledError: errorText(error, t),
         checkedAt: Date.now(),
       };
     }
@@ -363,7 +386,7 @@ export default function DiagnosticsScreen() {
     if (!alive.current || token !== sequence.current) return;
     setSnapshot(next);
     setRefreshing(false);
-  }, []);
+  }, [t]);
 
   useEffect(() => {
     alive.current = true;
@@ -391,26 +414,28 @@ export default function DiagnosticsScreen() {
 
     setNotice(
       result.ok
-        ? `已安排 ${result.seconds} 秒后测试触发`
-        : `测试触发失败：${result.error ?? '未知'}`,
+        ? t('diagnostics.testScheduled', { seconds: result.seconds })
+        : t('diagnostics.testFailed', {
+            detail: result.error ?? t('diagnostics.unknown'),
+          }),
     );
     // Re-read either way: a refused test still appends its reason to the native
     // log, and a successful one may show up in the schedule list.
     refresh();
-  }, [refresh, testing]);
+  }, [refresh, t, testing]);
 
   const copyReport = useCallback(() => {
     try {
-      Clipboard.setString(buildReport(snapshot));
+      Clipboard.setString(buildReport(snapshot, t));
       setCopied(true);
       if (copyTimer.current) clearTimeout(copyTimer.current);
       copyTimer.current = setTimeout(() => {
         if (alive.current) setCopied(false);
       }, 1600);
     } catch {
-      setNotice('复制失败：剪贴板不可用');
+      setNotice(t('diagnostics.copyFailed'));
     }
-  }, [snapshot]);
+  }, [snapshot, t]);
 
   const goBack = useCallback(() => {
     if (navigation.canGoBack()) navigation.goBack();
@@ -422,7 +447,7 @@ export default function DiagnosticsScreen() {
         left={
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="返回"
+            accessibilityLabel={t('common.back')}
             hitSlop={8}
             onPress={goBack}
             style={styles.backBtn}
@@ -432,7 +457,7 @@ export default function DiagnosticsScreen() {
         }
         center={
           <Text style={styles.topbarTitle} numberOfLines={1}>
-            自动化自检
+            {t('diagnostics.title')}
           </Text>
         }
       />
@@ -453,12 +478,12 @@ export default function DiagnosticsScreen() {
             pressedScale={0.97}
             haptic
             accessibilityRole="button"
-            accessibilityLabel="重新检测"
+            accessibilityLabel={t('diagnostics.refresh')}
             accessibilityState={{ disabled: refreshing }}
           >
             <Icon name="refresh" size={16} color={colors.text} />
             <Text style={styles.actionText}>
-              {refreshing ? '检测中…' : '重新检测'}
+              {refreshing ? t('diagnostics.checking') : t('diagnostics.refresh')}
             </Text>
           </ScalePressable>
 
@@ -469,11 +494,11 @@ export default function DiagnosticsScreen() {
             pressedScale={0.97}
             haptic
             accessibilityRole="button"
-            accessibilityLabel="20 秒后测试触发"
+            accessibilityLabel={t('diagnostics.testAction')}
             accessibilityState={{ disabled: testing }}
           >
             <Text style={styles.actionPrimaryText}>
-              {testing ? '正在安排…' : '20 秒后测试触发'}
+              {testing ? t('diagnostics.testing') : t('diagnostics.testAction')}
             </Text>
           </ScalePressable>
         </View>
@@ -481,54 +506,65 @@ export default function DiagnosticsScreen() {
         {notice ? <Text style={styles.notice}>{notice}</Text> : null}
         <Text style={styles.checkedAt}>
           {snapshot.checkedAt > 0
-            ? `检测于 ${clockText(snapshot.checkedAt)}`
-            : '尚未检测'}
+            ? t('diagnostics.checkedAt', {
+                time: clockText(snapshot.checkedAt),
+              })
+            : t('diagnostics.notChecked')}
         </Text>
 
-        <Section title="权限">
+        <Section title={t('diagnostics.section.permissions')}>
           <View style={[styles.card, styles.cardList]}>
             <StatusRow
-              label="精确闹钟"
+              label={t('diagnostics.exactAlarm')}
               flag={permissionFlag(snapshot.permissions.exactAlarm)}
             />
             <StatusRow
-              label="通知"
+              label={t('diagnostics.notifications')}
               flag={permissionFlag(snapshot.permissions.notifications)}
             />
             <StatusRow
-              label="电池优化已忽略"
+              label={t('diagnostics.battery')}
               flag={permissionFlag(snapshot.permissions.battery)}
             />
           </View>
         </Section>
 
-        <Section title="服务">
+        <Section title={t('diagnostics.section.service')}>
           <View style={[styles.card, styles.cardList]}>
-            <StatusRow label="前台服务运行中" flag={snapshot.service} />
+            <StatusRow
+              label={t('diagnostics.foregroundService')}
+              flag={snapshot.service}
+            />
           </View>
         </Section>
 
         <Section
-          title="已排闹钟"
+          title={t('diagnostics.section.scheduled')}
           caption={
             snapshot.scheduledError
               ? undefined
-              : `${snapshot.scheduled.length} 个`
+              : t('diagnostics.scheduledCount', {
+                  count: snapshot.scheduled.length,
+                })
           }
         >
           {snapshot.scheduledError ? (
             <View style={[styles.card, styles.cardPad]}>
               <Text style={styles.unknownText}>
-                未知（{snapshot.scheduledError}）
+                {t('diagnostics.unknownWith', {
+                  detail: snapshot.scheduledError,
+                })}
               </Text>
             </View>
           ) : snapshot.checkedAt === 0 && refreshing ? (
             <View style={[styles.card, styles.cardPad]}>
-              <Text style={styles.emptyText}>检测中…</Text>
+              <Text style={styles.emptyText}>{t('diagnostics.checking')}</Text>
             </View>
           ) : snapshot.scheduled.length === 0 ? (
             <View style={[styles.card, styles.cardPad]}>
-              <Text style={styles.emptyText}>没有已排闹钟</Text>
+              <Text style={styles.emptyText}>
+                {t('diagnostics.scheduledEmpty')}
+              </Text>
             </View>
           ) : (
             <View style={[styles.card, styles.cardList]}>
@@ -539,7 +575,10 @@ export default function DiagnosticsScreen() {
           )}
         </Section>
 
-        <Section title="最近日志" caption={`最后 ${LOG_LINES} 行`}>
+        <Section
+          title={t('diagnostics.section.log')}
+          caption={t('diagnostics.lastLines', { count: LOG_LINES })}
+        >
           <View style={[styles.card, styles.cardPad]}>
             <ScrollView
               ref={logScrollRef}
@@ -552,13 +591,17 @@ export default function DiagnosticsScreen() {
               }
             >
               {snapshot.checkedAt === 0 && refreshing ? (
-                <Text style={styles.logEmpty}>检测中…</Text>
+                <Text style={styles.logEmpty}>{t('diagnostics.checking')}</Text>
               ) : snapshot.log.source === 'none' ? (
                 <Text style={styles.logUnknown}>
-                  未知（{snapshot.log.error ?? '原生日志不可用'}）
+                  {t('diagnostics.unknownWith', {
+                    detail:
+                      snapshot.log.error ??
+                      t('diagnostics.nativeLogUnavailable'),
+                  })}
                 </Text>
               ) : snapshot.log.lines.length === 0 ? (
-                <Text style={styles.logEmpty}>暂无日志</Text>
+                <Text style={styles.logEmpty}>{t('diagnostics.logEmpty')}</Text>
               ) : (
                 snapshot.log.lines.map((line, index) => (
                   <Text key={`${index}-${line.length}`} style={styles.logLine}>
@@ -576,14 +619,14 @@ export default function DiagnosticsScreen() {
           pressedScale={0.98}
           haptic
           accessibilityRole="button"
-          accessibilityLabel="复制报告"
+          accessibilityLabel={t('diagnostics.copyReport')}
         >
-          <Text style={styles.copyText}>{copied ? '已复制' : '复制报告'}</Text>
+          <Text style={styles.copyText}>
+            {copied ? t('diagnostics.copied') : t('diagnostics.copyReport')}
+          </Text>
         </ScalePressable>
 
-        <Text style={styles.footnote}>
-          原生方法缺失时显示 未知，不会把未确认的状态当成已开启。
-        </Text>
+        <Text style={styles.footnote}>{t('diagnostics.footnote')}</Text>
       </ScrollView>
     </View>
   );
