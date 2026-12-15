@@ -976,6 +976,13 @@ export const zh = {
       later: '稍后',
       noNotes: '本次更新没有提供更新说明。',
       openFailed: '无法打开下载链接，请稍后再试。',
+      downloading: '正在下载… {percent}%',
+      downloadFailed: '下载失败，请检查网络后重试。',
+      installFailed: '无法安装更新，请稍后重试。',
+      allowInstall: '允许安装',
+      installPermissionHint:
+        '请开启“允许安装未知应用”，返回后再次点击“立即更新”即可安装。',
+      installing: '正在安装…',
     },
     feedback: {
       content: '反馈内容',

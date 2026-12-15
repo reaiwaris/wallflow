@@ -1,6 +1,12 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- In-app update install. The in-app downloader saves the release APK to
+         cache/updates and hands it to the system installer; on API 26+ this
+         permission is what lets the app request the per-app "Install unknown
+         apps" grant (UpdateInstaller). It is not a runtime dialog: the user
+         flips the switch once on the settings page the app opens. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Network state. Not a runtime grant: it is what lets a caller answer "is
          a network up right now" through ConnectivityManager rather than
          inferring it from a failed request. Declared with INTERNET so the Wi-Fi
@@ -148,6 +154,22 @@
             <category android:name="android.intent.category.LAUNCHER" />
         </intent-filter>
       </activity>
+
+      <!-- In-app update APK sharing. The downloader writes the APK to
+           cache/updates; the installer receives a content:// URI from this
+           provider instead of a file:// path, which Android 7+ rejects with a
+           FileUriExposedException. The authority is ${applicationId}.fileprovider
+           and matches what UpdateInstaller passes to FileProvider.getUriForFile;
+           res/xml/file_paths.xml exposes only the updates cache directory. -->
+      <provider
+        android:name="androidx.core.content.FileProvider"
+        android:authorities="${applicationId}.fileprovider"
+        android:exported="false"
+        android:grantUriPermissions="true">
+        <meta-data
+          android:name="android.support.FILE_PROVIDER_PATHS"
+          android:resource="@xml/file_paths" />
+      </provider>
 
       <!-- The schedule owner. While at least one rule is persisted this service
            runs in the foreground and its Handler ticks every 15 s, reading the

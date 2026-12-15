@@ -1,4 +1,4 @@
-﻿node_modules/
+node_modules/
 android/.gradle/
 android/app/build/
 android/build/
@@ -13,7 +13,7 @@ _gradle_home/
 shots/
 壁纸mock数据/
 默认照片/
-reactnative-tmp/
+wallfull-tmp/
 .gitignore.tmp
 metro.log
-reactnative/.tmp-aar/
+wallfull/.tmp-aar/

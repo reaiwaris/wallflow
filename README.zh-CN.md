@@ -133,7 +133,7 @@ React Native 0.89（新架构）+ Kotlin 原生层。没有 reanimated、没有 
 需要 JDK 17、Android SDK 37、Node.js 20+。
 
 ```bash
-cd reactnative
+cd wallfull
 npm install
 npx react-native run-android              # 调试，需要 Metro
 cd android && ./gradlew assembleRelease   # 生成 release APK

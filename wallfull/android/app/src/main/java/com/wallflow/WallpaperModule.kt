@@ -571,6 +571,44 @@ class WallpaperModule(private val context: ReactApplicationContext) :
         }
     }
 
+    // ------------------------------------------------------- in-app update
+
+    /**
+     * Downloads a release APK into `cacheDir/updates/` and resolves its absolute
+     * path, so 立即更新 never needs a browser / downloader round-trip. Progress
+     * is pushed as `WallflowUpdateProgress` (`{ percent, downloaded, total }`,
+     * throttled to ~4/s). See [UpdateInstaller] for validation and errors.
+     */
+    @ReactMethod
+    fun downloadApk(url: String, fileName: String, promise: Promise) {
+        guardedReactMethod("downloadApk", promise) {
+            UpdateInstaller.downloadApk(context, url, fileName, promise)
+        }
+    }
+
+    /**
+     * Starts the system installer for a previously downloaded APK. On API 26+
+     * without the per-app install grant it opens the "Install unknown apps"
+     * page for this package and resolves `{ needsPermission: true }` instead.
+     */
+    @ReactMethod
+    fun installApk(path: String, promise: Promise) {
+        guardedReactMethod("installApk", promise) {
+            UpdateInstaller.installApk(context, path, promise)
+        }
+    }
+
+    /**
+     * Opens the per-app "Install unknown apps" page, which is what the update
+     * sheet's 允许安装 button calls. Resolves whether a settings screen opened.
+     */
+    @ReactMethod
+    fun openInstallPermissionSettings(promise: Promise) {
+        guardedReactMethod("openInstallPermissionSettings", promise) {
+            UpdateInstaller.openPermissionSettings(context, promise)
+        }
+    }
+
     /**
      * Arm a one-shot **test** alarm [seconds] from now for the first persisted
      * **active** rule of any trigger kind, so the whole background pipeline can

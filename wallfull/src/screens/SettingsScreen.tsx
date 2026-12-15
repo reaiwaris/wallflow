@@ -266,7 +266,6 @@ import {
   FlatList,
   Keyboard,
   KeyboardAvoidingView,
-  Linking,
   Modal,
   Platform,
   Pressable,
@@ -329,6 +328,12 @@ import {
   checkForUpdate,
   type UpdateResult,
 } from '../services/update';
+import {
+  downloadApk,
+  installApk,
+  openInstallPermissionSettings,
+  subscribeUpdateProgress,
+} from '../native/update';
 import {
   useLanguage,
   useT,
@@ -2432,9 +2437,17 @@ const AboutBody = memo(function AboutBody() {
 
 /**
  * 检查更新 — shown only after a check found a newer release. The host's
- * ScrollView makes the plain-text release notes scrollable when they are long;
- * 立即更新 hands the first `.apk` asset URL to the system browser / downloader,
- * 稍后 (and the sheet's X / scrim / back) simply dismisses the panel.
+ * ScrollView makes the plain-text release notes scrollable when they are long.
+ *
+ * 立即更新 now stays in the app: `downloadApk` fetches the APK into
+ * cache/updates with a determinate progress bar, then `installApk` opens the
+ * system package installer. On API 26+ a first install can answer
+ * `{ needsPermission: true }` (the per-app "Install unknown apps" switch);
+ * Kotlin has already opened that settings page, the sheet explains it and
+ * offers 允许安装, and the validated file is remembered so the next 立即更新
+ * installs it without downloading again. 稍后 (and the X / scrim / back)
+ * dismisses the panel; an in-flight download finishes natively and its events
+ * are dropped after unmount.
  */
 type UpdateBodyProps = {
   release: UpdateResult;
@@ -2442,25 +2455,148 @@ type UpdateBodyProps = {
   onClose: () => void;
 };
 
+/** What the sheet is doing right now; only a download/install shows the bar. */
+type UpdatePhase = 'idle' | 'downloading' | 'installing';
+
+/** The localized failure line under the actions. */
+type UpdateErrorKind = 'noUrl' | 'download' | 'install';
+
 const UpdateBody = memo(function UpdateBody({
   release,
   onClose,
 }: UpdateBodyProps) {
   const t = useT();
   const accent = useAccentColor();
-  const [openFailed, setOpenFailed] = useState(false);
   const notes = release.notes.trim();
 
+  const [phase, setPhase] = useState<UpdatePhase>('idle');
+  const [percent, setPercent] = useState(0);
+  const [permissionNeeded, setPermissionNeeded] = useState(false);
+  const [errorKind, setErrorKind] = useState<UpdateErrorKind | null>(null);
+
+  /** The APK a completed download produced; reused after a permission detour. */
+  const downloadedPathRef = useRef<string | null>(null);
+  /** One download / install run at a time. */
+  const busyRef = useRef(false);
+  /** A sheet closed mid-download must not receive late state updates. */
+  const mountedRef = useRef(true);
+  /** 0-100, drives the bar width on the JS driver (width is a layout prop). */
+  const progressAnim = useRef(new Animated.Value(0)).current;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    // Native emits ~4 events per second; the label is rounded and the bar is
+    // animated to the new target so it never jumps between chunks.
+    return subscribeUpdateProgress(event => {
+      if (!mountedRef.current) return;
+      const next = Math.round(event.percent);
+      setPercent(next);
+      Animated.timing(progressAnim, {
+        toValue: next,
+        duration: 120,
+        easing: Easing.out(Easing.quad),
+        useNativeDriver: false,
+      }).start();
+    });
+  }, [progressAnim]);
+
   const handleUpdate = useCallback(() => {
-    if (!release.url) {
-      setOpenFailed(true);
+    if (busyRef.current) return;
+    const url = release.url.trim();
+    if (!url) {
+      setErrorKind('noUrl');
       return;
     }
-    setOpenFailed(false);
-    // The system browser / downloader owns the APK; a rejected open (no
-    // handler installed) surfaces here instead of escaping the press handler.
-    Linking.openURL(release.url).catch(() => setOpenFailed(true));
-  }, [release.url]);
+
+    busyRef.current = true;
+    setErrorKind(null);
+    setPermissionNeeded(false);
+
+    const run = async () => {
+      let path = downloadedPathRef.current;
+
+      if (!path) {
+        setPhase('downloading');
+        setPercent(0);
+        progressAnim.setValue(0);
+        try {
+          path = await downloadApk(url);
+        } catch (error) {
+          console.warn('[wallflow] update download failed', error);
+          if (!mountedRef.current) return;
+          downloadedPathRef.current = null;
+          setPhase('idle');
+          setErrorKind('download');
+          return;
+        }
+        if (!mountedRef.current) return;
+        downloadedPathRef.current = path;
+        setPercent(100);
+        progressAnim.setValue(100);
+      }
+
+      // Show 正在安装 while the intent is being started; the system installer
+      // then covers the app and this sheet stays mounted underneath.
+      setPhase('installing');
+      try {
+        const answer = await installApk(path);
+        if (!mountedRef.current) return;
+        if (answer.needsPermission) {
+          // Kotlin already opened the per-app "Install unknown apps" page.
+          // Keep the path: the next 立即更新 installs without downloading again.
+          setPermissionNeeded(true);
+        }
+      } catch (error) {
+        console.warn('[wallflow] update install failed', error);
+        if (!mountedRef.current) return;
+        // A file the installer rejected is no good for the next attempt either.
+        downloadedPathRef.current = null;
+        setErrorKind('install');
+      }
+      if (mountedRef.current) setPhase('idle');
+    };
+
+    // `finally` also runs when the sheet unmounted mid-run; the busy flag resets
+    // so a reopened sheet's 立即更新 is not stuck. The catch only guards against
+    // an unexpected throw (the download / install failures are handled above).
+    void run()
+      .catch(error => {
+        console.warn('[wallflow] update run failed', error);
+      })
+      .finally(() => {
+        busyRef.current = false;
+      });
+  }, [progressAnim, release.url]);
+
+  const handleAllowInstall = useCallback(() => {
+    // Never rejects (falls back to the app details page); no result to render.
+    void openInstallPermissionSettings();
+  }, []);
+
+  const barWidth = useMemo(
+    () =>
+      progressAnim.interpolate({
+        inputRange: [0, 100],
+        outputRange: ['0%', '100%'],
+        extrapolate: 'clamp',
+      }),
+    [progressAnim],
+  );
+
+  const errorText =
+    errorKind === 'download'
+      ? t('settings.update.downloadFailed')
+      : errorKind === 'install'
+        ? t('settings.update.installFailed')
+        : errorKind === 'noUrl'
+          ? t('settings.update.openFailed')
+          : null;
 
   return (
     <>
@@ -2470,13 +2606,30 @@ const UpdateBody = memo(function UpdateBody({
       <Text style={styles.updateNotes} selectable>
         {notes || t('settings.update.noNotes')}
       </Text>
+      {phase !== 'idle' ? (
+        <View style={styles.updateProgress}>
+          <View style={styles.updateProgressTrack}>
+            <Animated.View
+              style={[
+                styles.updateProgressFill,
+                { backgroundColor: accent, width: barWidth },
+              ]}
+            />
+          </View>
+          <Text style={styles.updateProgressLabel}>
+            {phase === 'downloading'
+              ? t('settings.update.downloading', { percent })
+              : t('settings.update.installing')}
+          </Text>
+        </View>
+      ) : null}
       <View style={styles.actionsBlock}>
         <View style={styles.actionsRow}>
           <SheetAction
             label={t('settings.update.updateNow')}
             accent={accent}
             onPress={handleUpdate}
-            disabled={!release.url}
+            disabled={!release.url || phase !== 'idle'}
           />
           <SheetAction
             label={t('settings.update.later')}
@@ -2485,10 +2638,23 @@ const UpdateBody = memo(function UpdateBody({
             onPress={onClose}
           />
         </View>
-        {openFailed ? (
-          <Text style={styles.actionNote}>
-            {t('settings.update.openFailed')}
-          </Text>
+        {permissionNeeded ? (
+          <View style={styles.updatePermission}>
+            <Text style={styles.actionNote}>
+              {t('settings.update.installPermissionHint')}
+            </Text>
+            <View style={styles.actionsRow}>
+              <SheetAction
+                label={t('settings.update.allowInstall')}
+                tone="secondary"
+                accent={accent}
+                onPress={handleAllowInstall}
+              />
+            </View>
+          </View>
+        ) : null}
+        {errorText ? (
+          <Text style={styles.actionNote}>{errorText}</Text>
         ) : null}
       </View>
     </>
@@ -3598,6 +3764,23 @@ const styles = StyleSheet.create({
     lineHeight: 21,
     paddingBottom: 4,
   },
+  /** In-app download: determinate 6dp bar plus its 0-100 % label. */
+  updateProgress: { paddingTop: 12, gap: 8 },
+  updateProgressTrack: {
+    height: 6,
+    borderRadius: 3,
+    backgroundColor: colors.surface3,
+    overflow: 'hidden',
+  },
+  updateProgressFill: { height: '100%', borderRadius: 3 },
+  updateProgressLabel: {
+    color: colors.text2,
+    fontSize: 13,
+    lineHeight: 18,
+    textAlign: 'center',
+  },
+  /** 允许安装 hint and its ghost button, below the two main actions. */
+  updatePermission: { gap: 10 },
 
   /** A paragraph block in a sheet body (the 确认恢复 step, the licence note). */
   sheetNote: { paddingTop: 4, paddingBottom: 16, gap: 8 },

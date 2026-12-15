@@ -1,6 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
 
-const path = "D:/vibe_coding/wallflow/reactnative/package.json";
+const path = "D:/vibe_coding/wallflow/wallfull/package.json";
 const pkg = JSON.parse(readFileSync(path, "utf8"));
 
 pkg.dependencies = {

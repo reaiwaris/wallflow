@@ -989,6 +989,13 @@ export const en: Dictionary = {
       later: 'Later',
       noNotes: 'This release has no notes.',
       openFailed: 'Could not open the download link. Try again later.',
+      downloading: 'Downloading… {percent}%',
+      downloadFailed: 'Download failed. Check your network and try again.',
+      installFailed: 'Could not install the update. Try again later.',
+      allowInstall: 'Allow installation',
+      installPermissionHint:
+        'Allow WallFlow to install unknown apps, then come back and tap Update now again.',
+      installing: 'Installing…',
     },
     feedback: {
       content: 'Feedback',

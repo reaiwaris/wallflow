@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Paths the app's FileProvider (see AndroidManifest.xml) may hand out.
+  UpdateInstaller downloads release APKs into <cacheDir>/updates, so only that
+  cache directory is exposed — never the rest of files/ or cache/.
+-->
+<paths>
+  <cache-path name="updates" path="updates/" />
+</paths>

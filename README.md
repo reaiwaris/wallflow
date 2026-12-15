@@ -153,7 +153,7 @@ Every trigger funnels into `RuleRunner.applyRule`, which:
 Requirements: JDK 17, Android SDK 37, Node.js 20+.
 
 ```bash
-cd reactnative
+cd wallfull
 npm install
 npx react-native run-android              # debug, needs Metro
 cd android && ./gradlew assembleRelease   # release APK

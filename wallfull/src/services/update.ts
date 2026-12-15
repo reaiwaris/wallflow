@@ -7,9 +7,15 @@
  *   en → GitHub https://api.github.com/repos/reaiwaris/wallflow/releases
  *
  * Both endpoints answer with a release object. The fields this module reads
- * are `tag_name`, `name`, `body`, `published_at` and the first `.apk` entry in
+ * are `tag_name`, `name`, `body`, `published_at` and the `.apk` entry in
  * `assets` (`name` + `browser_download_url`). GitHub needs a User-Agent and
  * asks for the `application/vnd.github+json` media type; Gitee does not.
+ *
+ * `url` is the `.apk` asset for the language of the check: an asset whose name
+ * is tagged `zh` / `en` (e.g. `WallFlow-en.apk`) wins for that language, an
+ * untagged asset (`WallFlow-RN.apk`, `WallFlow-1.0.5.apk`) is the shared
+ * fallback, and the first `.apk` is used only when no asset fits either rule.
+ * The mirror itself is language-specific too (zh → Gitee, en → GitHub).
  *
  * The current version comes from the app's package.json, which is also the
  * version the About / app card show, so a release notes check can never drift
@@ -90,22 +96,80 @@ function failure(): UpdateResult {
   };
 }
 
-/** The download URL of the first `.apk` asset, or '' when there is none. */
-function findApkUrl(release: Record<string, unknown>): string {
+/** One `.apk` asset with its display name and download URL. */
+type ApkAsset = {
+  name: string;
+  url: string;
+};
+
+/** Every `.apk` asset of a release that carries a download URL. */
+function apkAssets(release: Record<string, unknown>): ApkAsset[] {
   const assets = release.assets;
-  if (!Array.isArray(assets)) return '';
+  if (!Array.isArray(assets)) return [];
+
+  const found: ApkAsset[] = [];
   for (const asset of assets) {
     if (!asset || typeof asset !== 'object') continue;
     const fields = asset as Record<string, unknown>;
     const name = typeof fields.name === 'string' ? fields.name : '';
     if (!name.toLowerCase().endsWith('.apk')) continue;
-    if (typeof fields.browser_download_url === 'string') {
-      return fields.browser_download_url;
-    }
     // Gitee has historically also exposed `download_url` on some assets.
-    if (typeof fields.download_url === 'string') return fields.download_url;
+    const url =
+      typeof fields.browser_download_url === 'string'
+        ? fields.browser_download_url
+        : typeof fields.download_url === 'string'
+          ? fields.download_url
+          : '';
+    if (url) found.push({ name, url });
   }
-  return '';
+  return found;
+}
+
+/**
+ * Language tokens in an APK file name, matched as whole hyphen / dot / space
+ * separated words so `WallFlow-RN.apk` is not mistaken for an English asset.
+ */
+const LANGUAGE_TOKENS: Record<UpdateLanguage, readonly string[]> = {
+  zh: ['zh', 'cn', 'chs', 'chinese'],
+  en: ['en', 'eng', 'english'],
+};
+
+/** True when `name` carries the language as a delimited word (`WallFlow-en.apk`). */
+function hasNameWord(name: string, word: string): boolean {
+  const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(^|[^a-z0-9])${escaped}([^a-z0-9]|$)`, 'i').test(name);
+}
+
+/** True when the asset name is explicitly tagged for `language`. */
+function isLanguageTagged(name: string, language: UpdateLanguage): boolean {
+  return LANGUAGE_TOKENS[language].some(word => hasNameWord(name, word));
+}
+
+/**
+ * The `.apk` asset for the active language:
+ *
+ *   1. an asset tagged for it (`WallFlow-en.apk` for en, `WallFlow-zh.apk` for
+ *      zh) — two-language releases keep their APKs apart this way;
+ *   2. an untagged / shared asset (`WallFlow-RN.apk`, `WallFlow-1.0.5.apk`) —
+ *      what both current mirrors publish;
+ *   3. otherwise the first `.apk`, so an unfamiliar name never hides an update.
+ */
+function findApkUrl(
+  release: Record<string, unknown>,
+  language: UpdateLanguage,
+): string {
+  const apks = apkAssets(release);
+  if (apks.length === 0) return '';
+
+  const tagged = apks.find(asset => isLanguageTagged(asset.name, language));
+  if (tagged) return tagged.url;
+
+  const shared = apks.find(
+    asset =>
+      !isLanguageTagged(asset.name, 'zh') &&
+      !isLanguageTagged(asset.name, 'en'),
+  );
+  return (shared ?? apks[0]).url;
 }
 
 /**
@@ -153,7 +217,7 @@ function compareVersion(a: ParsedVersion, b: ParsedVersion): number {
 }
 
 /** Turn one release payload into the result, or the failure shape. */
-function parseRelease(payload: unknown): UpdateResult {
+function parseRelease(payload: unknown, language: UpdateLanguage): UpdateResult {
   const release = pickRelease(payload);
   if (!release) return failure();
   const tag = typeof release.tag_name === 'string' ? release.tag_name : '';
@@ -164,7 +228,7 @@ function parseRelease(payload: unknown): UpdateResult {
   const name = typeof release.name === 'string' ? release.name : '';
   const publishedAt =
     typeof release.published_at === 'string' ? release.published_at : '';
-  const url = findApkUrl(release);
+  const url = findApkUrl(release, language);
 
   return {
     available: isNewerVersion(latest, CURRENT_VERSION),
@@ -198,7 +262,7 @@ async function fetchLatest(language: UpdateLanguage): Promise<UpdateResult> {
     );
     if (!response.ok) return failure();
     const payload: unknown = await response.json();
-    return parseRelease(payload);
+    return parseRelease(payload, language);
   } catch {
     // Offline, DNS / TLS failure, timeout, or a non-JSON error page — all land
     // on the one message the UI has for "try again later".

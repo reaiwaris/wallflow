@@ -1,7 +1,7 @@
 import { readdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-const dir = 'D:/vibe_coding/wallflow/reactnative/src/assets/wallpapers';
+const dir = 'D:/vibe_coding/wallflow/wallfull/src/assets/wallpapers';
 const files = readdirSync(dir).filter((name) => name.endsWith('.jpg')).sort();
 
 const lines = [
@@ -13,5 +13,5 @@ const lines = [
   '',
 ];
 
-writeFileSync('D:/vibe_coding/wallflow/reactnative/src/store/assets.generated.ts', lines.join('\n'), 'utf8');
+writeFileSync('D:/vibe_coding/wallflow/wallfull/src/store/assets.generated.ts', lines.join('\n'), 'utf8');
 console.log(`manifest written: ${files.length} images`);
