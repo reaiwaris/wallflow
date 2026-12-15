@@ -216,6 +216,7 @@ const TRIGGER_ICON: Record<Rule['trigger'], IconName> = {
   interval: 'clock',
   // TRIGGER_ICONS.screen = "phone"; the RN set ships cellphone.
   screen: 'cellphone',
+  unlock: 'lock',
   battery: 'battery',
   weekday: 'calendar',
   wifi: 'wifi',

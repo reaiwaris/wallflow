@@ -1,6 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
+import {
+  FREE_PHOTO_LIMIT,
+  FREE_RULE_LIMIT,
+  licenceFromSettings,
+  type LimitReason,
+} from '../services/licence';
 import { demoPoolItems, demoPools, demoRules, seedWallpapers } from './seed';
 
 /**
@@ -59,6 +65,14 @@ export type Wallpaper = {
   videoUri?: string;
 };
 
+/**
+ * What `addWallpapers` reports. A refused batch adds nothing at all and says
+ * which free-tier ceiling it would have crossed.
+ */
+export type AddWallpapersResult =
+  | { ok: true; added: number; reason?: undefined }
+  | { ok: false; reason: LimitReason };
+
 export type Pool = { id: string; name: string; kind: 'favorites' | 'user' };
 
 export type PlayMode = 'sequence' | 'random' | 'shuffle';
@@ -70,13 +84,15 @@ export type Rule = {
   id: string;
   name: string;
   /**
-   * `parallax` replaced the old `unlock` trigger; legacy rules that still carry
-   * `unlock` are folded to `parallax` when they are read (see ruleEngine).
+   * `parallax` (gyroscope wallpaper) and `unlock` (ACTION_USER_PRESENT) are two
+   * separate event-driven triggers: enabling a parallax rule applies the live
+   * wallpaper, while an unlock rule rotates its still images on each unlock.
    */
   trigger:
     | 'daily'
     | 'interval'
     | 'screen'
+    | 'unlock'
     | 'battery'
     | 'weekday'
     | 'wifi'
@@ -95,6 +111,16 @@ export type Rule = {
 
 /** Everything a caller has to provide to add a rule; `id` may be supplied. */
 export type RuleDraft = Omit<Rule, 'id'> & { id?: string };
+
+/**
+ * What `addRule` reports. The success arm keeps the whole Rule (plus `ok`) so
+ * existing callers that read `result.id` keep working; the refused arm adds
+ * nothing and carries the reason plus an empty id for the same call sites.
+ * `RuleEditorSheet` still has to show the limit sheet itself (see NOTES).
+ */
+export type AddRuleResult =
+  | (Rule & { ok: true; reason?: undefined })
+  | { ok: false; reason: LimitReason; id: '' };
 
 /**
  * Fire bookkeeping for one rule, persisted so a restart (or a double tick)
@@ -196,7 +222,13 @@ export type State = {
 };
 
 type Actions = {
-  addWallpapers: (items: Wallpaper[], poolId: string) => void;
+  /**
+   * Append imported wallpapers to the library. An album id also appends one
+   * poolItem per photo; without one this is the global import (wallpapers
+   * only). The free-tier photo ceiling is checked here and a refused batch
+   * changes nothing.
+   */
+  addWallpapers: (items: Wallpaper[], poolId?: string) => AddWallpapersResult;
   removeWallpaper: (id: string) => void;
   toggleFavorite: (id: string) => void;
   setCurrent: (id: string, screen: 'lock' | 'home' | 'both') => void;
@@ -247,8 +279,8 @@ type Actions = {
   /** Removes the album and its poolItems; the favourites album is protected. */
   deletePool: (id: string) => boolean;
 
-  /** Rule CRUD. */
-  addRule: (rule: RuleDraft) => Rule;
+  /** Rule CRUD. `addRule` refuses past the free-tier ceiling with a reason. */
+  addRule: (rule: RuleDraft) => AddRuleResult;
   updateRule: (id: string, patch: Partial<Omit<Rule, 'id'>>) => boolean;
   deleteRule: (id: string) => boolean;
   setRuleOrder: (ruleId: string, screen: Screen, mode: PlayMode) => boolean;
@@ -268,6 +300,15 @@ let idSequence = 0;
 /** Accept only the three values the language radio can write; else follow system. */
 function normalizeLanguagePreference(value: unknown): LanguagePreference {
   return value === 'zh' || value === 'en' || value === 'system' ? value : 'system';
+}
+
+/**
+ * Whether the free-tier ceilings still apply. The licence record is re-read
+ * through `licenceFromSettings` on every add, so a corrupted / hand-edited
+ * activation can never lift the limits, and deactivating restores them.
+ */
+function isFreeTier(settings: Settings): boolean {
+  return licenceFromSettings(settings) === null;
 }
 
 /** `uid(prefix)` equivalent from src/utils.js. */
@@ -325,18 +366,32 @@ export const useStore = create<State & Actions>()(
       cursors: {},
       ruleFires: {},
 
-      addWallpapers: (items, poolId) =>
-        set((state) => ({
-          wallpapers: [...state.wallpapers, ...items],
-          poolItems: [
-            ...state.poolItems,
-            ...items.map((item, index) => ({
-              poolId,
-              wallpaperId: item.id,
-              orderIndex: state.poolItems.filter((entry) => entry.poolId === poolId).length + index,
-            })),
-          ],
-        })),
+      addWallpapers: (items, poolId) => {
+        const state = get();
+        // A batch is all-or-nothing: the free tier must never end up holding
+        // more than FREE_PHOTO_LIMIT photos, so the whole import is refused.
+        if (
+          items.length > 0 &&
+          isFreeTier(state.settings) &&
+          state.wallpapers.length + items.length > FREE_PHOTO_LIMIT
+        ) {
+          return { ok: false, reason: 'photoLimit' };
+        }
+        set((current) => ({
+          wallpapers: [...current.wallpapers, ...items],
+          poolItems: poolId
+            ? [
+                ...current.poolItems,
+                ...items.map((item, index) => ({
+                  poolId,
+                  wallpaperId: item.id,
+                  orderIndex: current.poolItems.filter((entry) => entry.poolId === poolId).length + index,
+                })),
+              ]
+            : current.poolItems,
+        }));
+        return { ok: true, added: items.length };
+      },
 
       removeWallpaper: (id) =>
         set((state) => ({
@@ -534,13 +589,19 @@ export const useStore = create<State & Actions>()(
       },
 
       addRule: (draft) => {
+        const state = get();
+        // Every rule counts against the free ceiling (the two seeded demo rules
+        // included); only a valid activation lifts it.
+        if (isFreeTier(state.settings) && state.rules.length >= FREE_RULE_LIMIT) {
+          return { ok: false, reason: 'ruleLimit', id: '' };
+        }
         const id =
-          draft.id && !get().rules.some((rule) => rule.id === draft.id)
+          draft.id && !state.rules.some((rule) => rule.id === draft.id)
             ? draft.id
             : makeId('rule');
         const rule: Rule = { ...draft, id };
-        set((state) => ({ rules: [...state.rules, rule] }));
-        return rule;
+        set((current) => ({ rules: [...current.rules, rule] }));
+        return { ...rule, ok: true };
       },
 
       updateRule: (id, patch) => {

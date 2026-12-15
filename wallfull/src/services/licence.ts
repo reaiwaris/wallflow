@@ -244,6 +244,65 @@ export function canApplyLiveWallpaper(): boolean {
   return readLicence() !== null;
 }
 
+/* ------------------------------------------------------------ free ceilings */
+
+/**
+ * What the free tier may keep. The limits are enforced by the store's two add
+ * actions (`addWallpapers` / `addRule` in src/store/state.ts), which consult
+ * `licenceFromSettings` on every call — never the legacy `licenseTier` mirror.
+ * Any valid activation removes both ceilings; deactivating restores them
+ * without deleting anything already saved.
+ */
+export const FREE_PHOTO_LIMIT = 30;
+export const FREE_RULE_LIMIT = 2;
+
+/** The collection an add action was about to exceed. */
+export type LimitReason = 'photoLimit' | 'ruleLimit';
+
+/** The photo ceiling currently in force, or `null` once Pro lifts it. */
+export function photoLimit(): number | null {
+  return readLicence() === null ? FREE_PHOTO_LIMIT : null;
+}
+
+/** The rule ceiling currently in force, or `null` once Pro lifts it. */
+export function ruleLimit(): number | null {
+  return readLicence() === null ? FREE_RULE_LIMIT : null;
+}
+
+/**
+ * Would adding `incoming` photos keep the library under the current ceiling?
+ * A batch is admitted all-or-nothing, so the store refuses the whole import
+ * instead of silently creating a partial library.
+ */
+export function canAddPhotos(currentCount: number, incoming: number = 1): boolean {
+  const limit = photoLimit();
+  return limit === null || currentCount + Math.max(0, incoming) <= limit;
+}
+
+/** Would one more rule still fit under the current ceiling? */
+export function canAddRule(currentRuleCount: number): boolean {
+  const limit = ruleLimit();
+  return limit === null || currentRuleCount < limit;
+}
+
+/**
+ * Ask 设置 to open 许可证 as soon as it is focused. The limit sheet's 去激活
+ * button navigates to 设置 and leaves this note behind; 设置 consumes it once so
+ * an ordinary visit to the settings list still lands on the list.
+ */
+let licenceSheetRequested = false;
+
+export function requestLicenceSheet(): void {
+  licenceSheetRequested = true;
+}
+
+/** Take the pending request, if any. Returns true exactly once per request. */
+export function consumeLicenceSheetRequest(): boolean {
+  const requested = licenceSheetRequested;
+  licenceSheetRequested = false;
+  return requested;
+}
+
 /** Longest accepted typed value: canonical form plus room for stray separators. */
 export const MAX_CODE_INPUT = CANONICAL_CHARS + 6; // 23
 

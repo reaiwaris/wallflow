@@ -13,9 +13,10 @@
  *                          a transparent header (no shade, no gradient)
  *   .brand                 26 × 34, no horizontal padding (ink flush at 17)
  *                          .topbar .icon-btn 36 × 36 (the gear's tappable box
- *                          is 48 × 48, its glyph ending at the same 17px edge)
+ *                          is 56 × 56 with hitSlop 20, its glyph ending at the
+ *                          same 17px edge, no pressed surface)
  *   .showcase              flex 1 1 auto, min-height 0, flush under the header
- *   .showcase__track       no gap, no horizontal padding on the RN strip
+ *   .showcase__track       no padding on the RN strip; 10px between slots
  *   .showcase__slide       flex 0 0 (screen − 34), height 100%, radius 18,
  *                          scale / opacity bloom: 0.95 / 0.72 at a neighbour,
  *                          1 / 1 under the crosshair, hanging 10px low until
@@ -40,24 +41,22 @@
  *
  *     index * SLIDE_STEP - (screenWidth - SLIDE_W) / 2
  *
- * A slide is exactly `screenWidth − 34` wide — screen − 2 × 17, the box the
- * `.current-card` below occupies on its 17px gutters — so the centred
- * wallpaper and the status card share the same left / right edges (341 on a
- * 375pt screen). The track carries no horizontal padding and the slot has NO
- * gap: the shoulder that is left over is `(screenWidth − SLIDE_W) / 2` = 17,
- * and that shoulder is exactly the neighbour's peek on each side (16–20pt is
- * the target). A positive gap would eat into it, so the one spacing device is
- * the 0.95 neighbour scale, which pulls the drawn edge of a side card another
- * ~8.5pt away from the centred plate. One snap cell is therefore 341 (the card
- * width and nothing else), and the card's centre sits 170.5pt into its cell.
+ * A slide is exactly `screenWidth − 2 × gutter` wide — the box the
+ * `.current-card` below occupies, so the centred wallpaper and the status card
+ * share the same left / right edges — and two neighbouring slots are separated
+ * by `SLIDE_GAP` (10). One snap cell is therefore
+ * `SLIDE_STEP = SLIDE_W + SLIDE_GAP` (with a 320pt card that is 320 + 10 = 330).
  * The shift is measured against the CARD width, not the cell, or every settle
- * would land off centre. (`snapToInterval` stays as a fallback for an engine
- * that prefers it; RN gives `snapToOffsets` priority when both are set.)
+ * would land off centre. `snapToInterval`, `snapToOffsets`, `getItemLayout` and
+ * every anchor are all derived from SLIDE_STEP, so changing SLIDE_W or
+ * SLIDE_GAP moves the whole grid together. (`snapToInterval` stays as a fallback
+ * for an engine that prefers it; RN gives `snapToOffsets` priority when both
+ * are set.)
  *
  * Damping is the platform default, exactly like the WebView. The reference
  * `.showcase` sets `scroll-snap-stop: normal` and overrides nothing else, so a
  * hard flick keeps its whole platform fling and carries the strip across
- * several cards. `decelerationRate="normal"`, `snapToInterval` 341 and
+ * several cards. `decelerationRate="normal"`, `snapToInterval={SLIDE_STEP}` and
  * `snapToAlignment="center"`: no JS cap, no `disableIntervalMomentum` and no
  * custom deceleration curve — the snap only decides where the run ends, never
  * how far it may go.
@@ -90,17 +89,18 @@
  *
  * The strip holds the library `COPIES = 3` times and the list mounts in the
  * middle copy, so a centred slide always has a real neighbour peeking on BOTH
- * sides. When a gesture settles in the first or third copy the scroll offset is
- * rebased by exactly one copy width — the same wallpapers sit at the same
- * pixels, so nothing moves on screen. That rebase is the one silent frame in
- * the screen and it lives inside `commitRest()` — the single function
- * `onMomentumScrollEnd` (and a finished settle correction) calls at rest:
- * `scrollToOffset({animated:false})` and the native-driven value are written in
- * the same tick, never animated (a whole copy of animation would visibly rewind
- * one full library). Because the content offset and each slide's anchor move by
- * the same copy width, every visible card keeps exactly the same distance to
- * the crosshair — the scale is mathematically unchanged, so the rebase cannot
- * flash it.
+ * sides. At rest `commitRest()` rebases any landing in the first or third copy,
+ * and any landing on the LAST slide of the middle copy (`2 × count − 1`): the
+ * trigger is deliberately one slide before a copy boundary, not exactly at it,
+ * so a full extra card of buffer never becomes a resting position next to an
+ * empty copy edge. The shift is one copy width (or, when the platform rested at
+ * a clamped content end, the target's own snap point), and it lives inside the
+ * single function `onMomentumScrollEnd` (and a finished settle correction)
+ * calls at rest: `scrollToOffset({animated:false})` plus the native-driven
+ * value in the same tick, never animated (a whole copy of animation would
+ * visibly rewind one full library). The strip is periodic, so the same
+ * wallpapers land on the same screen pixels and every visible card keeps its
+ * exact distance to the crosshair — the scale cannot flash.
  *
  * Performance contract
  * --------------------
@@ -219,28 +219,28 @@ const { width: SCREEN_W } = Dimensions.get('window');
 
 const GUTTER = space.gutter; // 17
 /**
- * The centred slide is the current-status card: screen − 2 × gutter (341 on a
- * 375pt screen). That leaves a 17pt shoulder on each side — the neighbours'
- * peek — because the track has no horizontal padding of its own.
+ * The centred slide is the current-status card: screen − 2 × gutter, the same
+ * box `.current-card` below occupies. That leaves the gutter as a shoulder on
+ * each side (the neighbours' peek), because the track has no horizontal padding
+ * of its own.
  */
 const SLIDE_W = SCREEN_W - GUTTER * 2;
 /**
- * The slot's one spacing value. There is deliberately NO gap between two
- * neighbours and the centred card: the shoulder is already only 17pt, and a
- * positive gap would eat into the 16–20pt the neighbours are expected to show.
- * The visual seam comes from the 0.95 neighbour scale instead, which pulls a
- * side card's drawn edge ~8.5pt away from the centred plate.
+ * The gap between two slide slots. It is a separate token from SLIDE_W so the
+ * card width (screen − 2 × gutter) and the spacing can be changed independently;
+ * `SLIDE_STEP` below is the one value both the snap grid and the FlatList layout
+ * read, so the two can never drift apart.
  */
-const SLIDE_GAP = 0;
-/** One snap cell — the slide and its (zero) margin. */
-const SLIDE_STEP = SLIDE_W + SLIDE_GAP; // 341
+const SLIDE_GAP = 10;
+/** One snap cell — the slide plus the gap that follows it. */
+const SLIDE_STEP = SLIDE_W + SLIDE_GAP;
 
 /**
  * How far a centred slide sits back from the viewport edge:
- * `(screenWidth - SLIDE_W) / 2` = the gutter (17 on a 375 wide screen), which
- * is also the width of each neighbour's visible sliver at rest. Every content
- * offset in this file is expressed against it, so `centreOffset(index)` is
- * exactly the offset that puts virtual slide `index` under the crosshair.
+ * `(screenWidth - SLIDE_W) / 2` = the gutter when the slide matches the current
+ * card. Every content offset in this file is expressed against it, so
+ * `centreOffset(index)` is exactly the offset that puts virtual slide `index`
+ * under the crosshair.
  */
 const SNAP_SHIFT = (SCREEN_W - SLIDE_W) / 2;
 
@@ -443,19 +443,19 @@ function BrandSlot() {
 }
 
 /**
- * The gear's touch box: a full 48 × 48, which clears the 48 × 48 minimum touch
- * target and is 12px larger than the reference's 36 × 36 icon button. The box
- * ends on the header container's right edge — the same 17px page gutter as the
- * tab bar's plus — and the glyph is right-aligned inside it, so the glyph's
- * right edge sits exactly on that 17px vertical instead of being inset by the
- * box's centring slack. The branding slot on the left is flush the same way.
+ * The gear's touch box: a full 56 × 56, comfortably above the 48 × 48 minimum
+ * touch target. The box ends on the header container's right edge — the same
+ * 17px page gutter as the tab bar's plus — and the glyph is right-aligned
+ * inside it, so the glyph's right edge sits exactly on that 17px vertical
+ * instead of being inset by the box's centring slack. The branding slot on the
+ * left is flush the same way.
  *
- * `hitSlop` 16 then widens the effective target to 80 × 80: the header's whole
+ * `hitSlop` 20 then widens the effective target to 96 × 96: the header's whole
  * right area (and a little past the box on every side) opens Settings, so the
  * gear never has to be hit precisely. The visual is unchanged by the slop.
  */
 const GEAR_BOX = 56;
-const GEAR_HIT_SLOP = 24;
+const GEAR_HIT_SLOP = 20;
 /**
  * Press feedback for the gear: the scale spring ONLY. The header control never
  * paints a pressed surface — no ripple, no background wash, no opacity change —
@@ -946,27 +946,26 @@ export default function HomeScreen({ isPagerDragging = false }: HomeScreenProps)
   }, [noteOffset, offsetDriver, scrollX, stopOffsetAnimation]);
 
   /**
-   * Commit a strip at rest and, when it landed on the middle copy's grid,
-   * rebase it silently by one copy width.
+   * Commit a strip at rest and rebase it away from the copy edges.
    *
    * This is the ONLY place the React-visible centre moves — one commit per
    * rest, never a per-frame render.
    *
-   * The copy rebase is exactly one copy width (`SLIDE_STEP * count`) and the
-   * strip is the library repeated, so the before/after pixels are identical. It
-   * is applied as one atomic pair — `scrollToOffset({animated:false})` plus the
-   * native-driven value in the same tick, since a programmatic scroll need not
-   * emit `onScroll` — because animating that shift would visibly rewind one
-   * full library and drag every card's scale through the interpolation on the
-   * way. Shifting the content offset and each slide's anchor by the same amount
-   * leaves every visible card at exactly the same distance from the crosshair,
-   * so the scale cannot flash.
+   * A landing in the first or third copy, or on the last slide of the middle
+   * copy, is moved to the corresponding slide one copy in. The strip is the
+   * library repeated, so the rebase keeps the same wallpapers at the same
+   * screen pixels. It is applied as one atomic pair — `scrollToOffset(...)`
+   * plus the native-driven value in the same tick, since a programmatic scroll
+   * need not emit `onScroll` — because animating that shift would visibly
+   * rewind one full library and drag every card's scale through the
+   * interpolation on the way.
    *
-   * The rebase is only attempted from a true snap landing (`onGrid`); at the
-   * clamped absolute ends of the tripled strip the first / last slide cannot be
-   * centred, so shifting by a copy would change the visible distance and the
-   * scale with it. Those ends are left alone — scrolling back in naturally
-   * walks the strip into the middle copy.
+   * The destination is `centreOffset(target)` rather than `landing + one copy`:
+   * on a normal grid landing the two are identical, while at a clamped content
+   * end the latter would preserve the clamped, off-centre position (and its
+   * unpainted edge) into the middle copy. Snapping to the target's own centre
+   * leaves the carousel on its grid with real neighbours on both sides, so no
+   * blank frame is ever parked at an end.
    */
   const commitRest = useCallback(
     (offset: number) => {
@@ -988,19 +987,25 @@ export default function HomeScreen({ isPagerDragging = false }: HomeScreenProps)
         tickedVirtualRef.current = virtual;
       }
 
-      // The middle copy is the only place the strip is allowed to rest.
+      // Keep the strip off both copy edges. The first copy and the third copy
+      // always rebase; the LAST slide of the middle copy already rebases too,
+      // because it is within one card of the third copy's edge. A one-item
+      // library has no interior middle slide to be near, so it only moves the
+      // two outer copies.
+      const nearThirdEdge = count > 1 && virtual === count * 2 - 1;
       const target =
-        virtual >= count * 2 ? virtual - count : virtual < count ? virtual + count : virtual;
-      const onGrid = Math.abs(centreOffset(virtual) - landing) <= 0.5;
+        virtual < count
+          ? virtual + count
+          : virtual >= count * 2 || nearThirdEdge
+            ? virtual - count
+            : virtual;
 
       virtualRef.current = virtual;
       offsetRef.current = landing;
 
-      if (target === virtual || !onGrid) return;
+      if (target === virtual) return;
 
-      // Exactly one copy width, never clamped: the same wallpapers land on the
-      // same pixels, and clamping the shift would break that pixel identity.
-      const shifted = landing + (target - virtual) * SLIDE_STEP;
+      const shifted = centreOffset(target);
       virtualRef.current = target;
       offsetRef.current = shifted;
       // The tick (if any) belongs to the same physical card in its new copy:
@@ -1067,8 +1072,8 @@ export default function HomeScreen({ isPagerDragging = false }: HomeScreenProps)
    *
    * There is no fling cap: the platform's own momentum decides how far a flick
    * travels, exactly like the WebView (default deceleration, no
-   * `disableIntervalMomentum`), and the 341px snap grid only decides which card
-   * centre it lands on.
+   * `disableIntervalMomentum`), and the SLIDE_STEP snap grid only decides which
+   * card centre it lands on.
    */
   const handleMomentumScrollEnd = useCallback(
     (event: NativeSyntheticEvent<NativeScrollEvent>) => {
@@ -1212,7 +1217,7 @@ export default function HomeScreen({ isPagerDragging = false }: HomeScreenProps)
    * Touch-down on the strip: remember where the finger landed and which virtual
    * slide is under it. `offsetRef` is the latest content offset, so
    * `pageX + offsetRef` is the content coordinate of the touch and one snap
-   * cell is `SLIDE_STEP` wide (the full-gutter card: screen − 34).
+   * cell is `SLIDE_STEP` wide (the card width plus the 10px slot gap).
    */
   const handleStripTouchStart = useCallback(
     (event: GestureResponderEvent) => {
@@ -1432,13 +1437,13 @@ export default function HomeScreen({ isPagerDragging = false }: HomeScreenProps)
         renderItem={renderItem}
         getItemLayout={getItemLayout}
         initialScrollIndex={initialVirtualIndex}
-        // One snapping track on the 341px grid (the full-gutter card: screen −
-        // 34, no extra gap), running on the platform's own fling: `decelerationRate="normal"` is
-        // the default curve the WebView uses too, there is no
-        // `disableIntervalMomentum` gate and no JS cap, so a hard flick coasts
-        // across several cards and the snap only decides which card centre it
-        // lands on. (`snapToOffsets` lists the same grid, clamped; RN gives it
-        // priority over `snapToInterval`.)
+        // One snapping track on the SLIDE_STEP grid (the card width plus the
+        // 10px slot gap), running on the platform's own fling:
+        // `decelerationRate="normal"` is the default curve the WebView uses
+        // too, there is no `disableIntervalMomentum` gate and no JS cap, so a
+        // hard flick coasts across several cards and the snap only decides
+        // which card centre it lands on. (`snapToOffsets` lists the same grid,
+        // clamped; RN gives it priority over `snapToInterval`.)
         snapToInterval={SLIDE_STEP}
         snapToAlignment="center"
         snapToOffsets={snapOffsets}
@@ -1493,13 +1498,13 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bg,
   },
 
-  /* TopBar's left / right slots: .brand 26 × 34 and the gear's 48 × 48 touch
-     box. Both boxes are flush with the container edges because the shared
-     TopBar's 52pt row centres them vertically and its tab-bar-width container
-     (screen − 2 × 17, space-between) puts them on the 17px insets. The brand
-     has no horizontal padding, and the gear's glyph is aligned to the right of
-     its box, so the visible ink — not just the invisible box — sits on both
-     17px verticals. */
+  /* TopBar's left / right slots: .brand 26 × 34 and the gear's 56 × 56 touch
+     box (hitSlop 20). Both boxes are flush with the container edges because the
+     shared TopBar's 52pt row centres them vertically and its tab-bar-width
+     container (screen − 2 × 17, space-between) puts them on the 17px insets.
+     The brand has no horizontal padding, and the gear's glyph is aligned to the
+     right of its box, so the visible ink — not just the invisible box — sits on
+     both 17px verticals. */
   brand: {
     width: 26,
     height: 34,
@@ -1516,7 +1521,7 @@ const styles = StyleSheet.create({
     backgroundColor: 'transparent',
   },
 
-  /* .showcase / .showcase__track — no gap: the shoulder is the neighbour peek */
+  /* .showcase / .showcase__track — the slot gap is SLIDE_GAP, not track padding */
   showcase: { flex: 1, minHeight: 0 },
   track: {
     alignItems: 'stretch',
@@ -1525,10 +1530,9 @@ const styles = StyleSheet.create({
   slideSlot: {
     width: SLIDE_W,
     height: '100%',
-    // No horizontal padding and no gap between slots: the 17pt shoulder left
-    // by the full-gutter card is exactly each neighbour's visible sliver, and
-    // the 0.95 scale supplies the visual seam. Two hit rects therefore never
-    // overlap, so a tap can only ever reach the card under the finger.
+    // No horizontal padding: the slot gap is exactly SLIDE_GAP, and the 0.95
+    // scale supplies the visual seam on top of it. Two hit rects therefore
+    // never overlap, so a tap can only ever reach the card under the finger.
     marginRight: SLIDE_GAP,
   },
   slide: {

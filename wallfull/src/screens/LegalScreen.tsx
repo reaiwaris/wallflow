@@ -9,8 +9,9 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useNavigation, useRoute } from '@react-navigation/native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { LEGAL, type LegalDocId } from '../content/legal';
+import { LEGAL, LEGAL_EN, type LegalDocId } from '../content/legal';
 import { Icon } from '../components/Icon';
+import { useLanguage } from '../i18n';
 import { colors, space } from '../theme';
 
 export type LegalRouteParams = { id: LegalDocId };
@@ -21,10 +22,15 @@ export default function LegalScreen() {
   const insets = useSafeAreaInsets();
   const navigation = useNavigation();
   const route = useRoute();
+  const language = useLanguage();
 
   const params = route.params as Partial<LegalRouteParams> | undefined;
   const requested = params?.id;
-  const doc = requested && KNOWN_IDS.includes(requested) ? LEGAL[requested] : LEGAL.manual;
+  // The long-form documents are authored in Chinese and have a shorter English
+  // fallback; follow the app language so the page never mixes the two.
+  const docs = language === 'en' ? LEGAL_EN : LEGAL;
+  const doc =
+    requested && KNOWN_IDS.includes(requested) ? docs[requested] : docs.manual;
 
   return (
     <View style={[styles.root, { paddingTop: insets.top }]}>
@@ -35,7 +41,7 @@ export default function LegalScreen() {
           onPress={() => navigation.goBack()}
           hitSlop={8}
           accessibilityRole="button"
-          accessibilityLabel="返回"
+          accessibilityLabel={language === 'en' ? 'Back' : '返回'}
         >
           <View style={styles.backIcon}>
             <Icon name="arrowRight" size={22} color={colors.text} />
@@ -57,7 +63,9 @@ export default function LegalScreen() {
 
         {doc.sections.map((section) => (
           <View key={section.h} style={styles.section}>
-            <Text style={styles.heading}>{section.h}</Text>
+            <Text style={styles.heading} accessibilityRole="header">
+              {section.h}
+            </Text>
             {section.p.map((paragraph, index) => (
               <Text key={`${section.h}-${index}`} style={styles.paragraph}>
                 {paragraph}

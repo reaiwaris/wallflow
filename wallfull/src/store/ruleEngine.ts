@@ -65,10 +65,10 @@ export const DEFAULT_INTERVAL_MINUTES = 240;
 const DEFAULT_CLOCK = '08:00';
 
 /**
- * The eight trigger kinds the editor can produce. `store/state.ts` still types
- * `Rule.trigger` as the original six (`parallax` / `sunrise` postdate the union),
- * so the extra kinds are read through [triggerOf]. A rule persisted by an older
- * build with the removed `unlock` trigger is read as `parallax`.
+ * The trigger kinds the editor can produce. `store/state.ts` types
+ * `Rule.trigger` with the scheduled kinds; `parallax` (gyroscope wallpaper) and
+ * `unlock` (ACTION_USER_PRESENT) are the two event-driven ones, read through
+ * [triggerOf].
  */
 export type RuleTrigger =
   | 'daily'
@@ -78,7 +78,8 @@ export type RuleTrigger =
   | 'battery'
   | 'wifi'
   | 'parallax'
-  | 'sunrise';
+  | 'sunrise'
+  | 'unlock';
 
 /**
  * How a trigger is evaluated — the one classification the native scheduler and
@@ -89,7 +90,8 @@ export type RuleTrigger =
  *   solar          a clock-like time computed from the local sunrise / sunset,
  *   device-poll    the service tick samples device state (battery, wifi),
  *   screen-off     the ACTION_SCREEN_OFF broadcast (the `screen` trigger),
- *   event          no time at all: the app's rule push applies it (parallax).
+ *   event          no time at all: the app's rule push applies parallax, and
+ *                  the ACTION_USER_PRESENT broadcast applies `unlock`.
  */
 export type TriggerBinding =
   | 'clock'
@@ -98,7 +100,7 @@ export type TriggerBinding =
   | 'screen-off'
   | 'event';
 
-/** The eight known triggers, for validation / editor parity. */
+/** The nine known triggers, for validation / editor parity. */
 const RULE_TRIGGERS: readonly RuleTrigger[] = [
   'daily',
   'interval',
@@ -108,17 +110,16 @@ const RULE_TRIGGERS: readonly RuleTrigger[] = [
   'wifi',
   'parallax',
   'sunrise',
+  'unlock',
 ];
 
 /**
  * A stored trigger value → a known trigger (unknown values degrade to interval).
  *
- * `unlock` is the removed trigger: any rule still persisted with it (the old
- * editor wrote it outside the Rule union) is read as `parallax`, so an upgrade
- * turns an unlock rule into the new 光栅壁纸 rule instead of dropping it.
+ * `unlock` (每次解锁切换) stays its own trigger: the native receiver applies it
+ * on ACTION_USER_PRESENT, so it must never be folded into `parallax`.
  */
 export function asRuleTrigger(value: unknown): RuleTrigger {
-  if (value === 'unlock') return 'parallax';
   return typeof value === 'string' &&
     (RULE_TRIGGERS as readonly string[]).includes(value)
     ? (value as RuleTrigger)
@@ -140,6 +141,10 @@ export function triggerBinding(trigger: string): TriggerBinding {
       return 'device-poll';
     case 'screen':
       return 'screen-off';
+    case 'unlock':
+      // ACTION_USER_PRESENT — the native ScreenOnReceiver / RuleRunner applies it,
+      // exactly like `screen` fires on ACTION_SCREEN_OFF.
+      return 'event';
     case 'parallax':
       // 光栅壁纸 has no clock and no weekday config any more: the app's rule
       // push applies it and the engine keeps it applied.
@@ -823,8 +828,8 @@ const AUTO_NAME_PATTERNS: readonly RegExp[] = [
   // 每周 08:00 切换 / the old 每周按计划轮换壁纸
   /^每周\s*\d{1,2}:\d{2}\s*(?:切换壁纸|切换|轮换壁纸)$/,
   /^每周按计划轮换壁纸$/,
-  // 每次亮屏切换 / 每次亮屏时切换, and the legacy 每次解锁… names (a stored
-  // unlock rule now reads as parallax, so its generated name must also be stale)
+  // 每次亮屏切换 / 每次亮屏时切换, and the 每次解锁… names (the unlock trigger
+  // still exists, so both generated names may go stale when the trigger changes)
   /^每次亮屏(?:时)?切换(?:壁纸)?$/,
   /^每次解锁(?:时)?切换(?:壁纸)?$/,
   // 电量低于 20% 时切换 / 电量低于 20%
@@ -912,6 +917,7 @@ export function wifiDueLabel(ssid: unknown): string {
  *   wifi     连接「家」时            (the connection, not a clock time)
  *   sunrise  日出 06:42             (the real local solar time)
  *   daily    每天 08:00 / weekday 工作日 08:00
+ *   unlock   每次解锁时              (the ACTION_USER_PRESENT broadcast)
  *   parallax 启用即生效              (no clock at all: event driven)
  *
  * Interval / screen have no label: their due time is either relative to the
@@ -937,6 +943,8 @@ export function nextDueLabel(
       return `每天 ${clockLabel(rule)}`;
     case 'weekday':
       return `工作日 ${clockLabel(rule)}`;
+    case 'unlock':
+      return '每次解锁时';
     case 'parallax':
       return '启用即生效';
     default:
@@ -951,6 +959,7 @@ export function nextDueLabel(
  *   daily     → 每天 08:00 切换
  *   weekday   → 工作日 08:00 切换
  *   screen    → 每次亮屏切换
+ *   unlock    → 每次解锁切换
  *   parallax  → 光栅壁纸 (no clock: it applies the engine itself)
  *   battery   → 电量低于 20% 时切换
  *   wifi      → 连接 Wi-Fi 时切换
@@ -958,11 +967,10 @@ export function nextDueLabel(
  *
  * Pure: no store and no clock. The trigger is read as a string because the
  * editor also writes `parallax` / `sunrise`, which the persisted Rule union
- * still predates. A legacy `unlock` value is read as `parallax`.
+ * may predate in older payloads.
  */
 export function ruleDefaultName(rule: Rule): string {
-  const rawTrigger = rule.trigger as string;
-  const trigger = rawTrigger === 'unlock' ? 'parallax' : rawTrigger;
+  const trigger = rule.trigger as string;
   switch (trigger) {
     case 'interval': {
       const minutes = intervalMinutesFor(rule);
@@ -979,6 +987,8 @@ export function ruleDefaultName(rule: Rule): string {
       return `工作日 ${clockLabel(rule)} 切换`;
     case 'screen':
       return '每次亮屏切换';
+    case 'unlock':
+      return '每次解锁切换';
     case 'parallax':
       // No "切换 08:00" any more: a 光栅壁纸 rule has no time config.
       return '光栅壁纸';

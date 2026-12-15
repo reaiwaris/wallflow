@@ -2,14 +2,16 @@
 /**
  * Builds the bundled default wallpaper library.
  *
- * Sources are the curated photos in DEFAULT_PHOTOS_DIR. Every JPG/PNG of at
- * least 50 KB is downscaled to 720 px wide and re-encoded as JPEG quality 80
- * (EXIF rotation baked in) into src/assets/wallpapers.
+ * Sources are the eight curated photos in DEFAULT_PHOTOS_DIR (D:/下载/默认壁纸).
+ * Every JPG/PNG of at least 50 KB is downscaled to 1080 px wide and re-encoded
+ * as JPEG quality 85 (EXIF rotation baked in) into src/assets/wallpapers.
  *
- * Output names are assigned in SHA-256(filename) order, so rebuilding this
- * fixed source folder always produces the same wpNNN.jpg names and therefore
- * the same user-visible ordering. The previous wp00..wp43 library is removed
- * as part of the run, and src/store/assets.generated.ts is rewritten.
+ * Output names follow DEFAULT_ORDER (wp01.jpg … wp08.jpg), so wp01 is 大本钟
+ * and wp08 is 雨晚; the Chinese source names become the wallpaper titles in
+ * src/store/seed.ts. Unknown extra files are appended by SHA-256 order after
+ * the curated ones, so rebuilding this folder is deterministic. Every stale
+ * wpNN asset is removed as part of the run, and src/store/assets.generated.ts
+ * is rewritten.
  *
  * Usage: node tools/gen-default-library.mjs
  */
@@ -31,7 +33,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
-const DEFAULT_PHOTOS_DIR = 'D:/下载/默认照片';
+const DEFAULT_PHOTOS_DIR = 'D:/下载/默认壁纸';
 const SOURCE_DIR = process.env.WALLFLOW_DEFAULT_PHOTOS || DEFAULT_PHOTOS_DIR;
 const OUTPUT_DIR = join(ROOT, 'src', 'assets', 'wallpapers');
 const MANIFEST = join(ROOT, 'src', 'store', 'assets.generated.ts');
@@ -39,11 +41,23 @@ const PYTHON =
   process.env.WALLFLOW_PYTHON ||
   'C:/Users/22231/.dsh/dsh-runtimes/dsh-primary-runtime/dependencies/python/python.exe';
 
-const TARGET_WIDTH = 720;
-const JPEG_QUALITY = 80;
+const TARGET_WIDTH = 1080;
+const JPEG_QUALITY = 85;
 const MIN_SOURCE_BYTES = 50 * 1024;
 const SOURCE_EXTENSION = /\.(?:jpg|png)$/i;
 const GENERATED_OUTPUT = /^wp\d+\.(?:jpe?g|png)$/i;
+/** The curated order — wp01.jpg is the first entry, wp08.jpg the last. */
+const DEFAULT_ORDER = [
+  '大本钟',
+  '挪威',
+  '摩天轮',
+  '沙漠',
+  '海边日落',
+  '花朵',
+  '阿尔卑斯',
+  '雨晚',
+];
+const OUTPUT_NAME = (index) => `wp${String(index + 1).padStart(2, '0')}.jpg`;
 
 /** Resize jobs run inside the bundled Python, which already has Pillow. */
 const PILLOW_SCRIPT = String.raw`
@@ -136,9 +150,16 @@ function readSources() {
     sources.push({ name: entry.name, path, size, hash: hashFilename(entry.name) });
   }
 
+  const rank = (name) => {
+    const stem = name.replace(/\.[^.]+$/, '');
+    const index = DEFAULT_ORDER.indexOf(stem);
+    return index < 0 ? DEFAULT_ORDER.length : index;
+  };
   sources.sort((a, b) => {
+    const byRank = rank(a.name) - rank(b.name);
+    if (byRank !== 0) return byRank;
     if (a.hash !== b.hash) return a.hash < b.hash ? -1 : 1;
-    return a.name < b.name ? -1 : a.name > b.name ? 1 : 0;
+    return a.name.localeCompare(b.name);
   });
 
   return { sources, skipped };
@@ -147,7 +168,7 @@ function readSources() {
 function buildJobs(sources) {
   return sources.map((source, index) => ({
     source: source.path,
-    output: join(OUTPUT_DIR, `wp${String(index).padStart(3, '0')}.jpg`),
+    output: join(OUTPUT_DIR, OUTPUT_NAME(index)),
     width: TARGET_WIDTH,
     quality: JPEG_QUALITY,
   }));

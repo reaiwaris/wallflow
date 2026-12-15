@@ -4,8 +4,9 @@
  *
  *   .topbar--brand     52 high, content flush with the 17px gutters
  *   .brand             26 × 34, no horizontal padding (ink starts at 17)
- *   .icon-btn          36 × 36 disc, 24 glyph right-aligned (ends at 17),
- *                      8% white pressed
+ *   .icon-btn          36 × 36 disc, 24 glyph right-aligned (ends at 17);
+ *                      the RN touch box is 56 × 56 with hitSlop 20 and no
+ *                      pressed surface (the scale spring is the only feedback)
  *   .screen--tight     gutters 17, gap 10, padding-bottom tabbar-h + 24 (= 132)
  *   .fav-card          padding 14, radius 20, #1C1C22 card surface,
  *                      0 12px 30px rgba(0,0,0,.35) drop shadow — never a
@@ -254,6 +255,17 @@ const BRAND_MARK_H = 24;
 const GEAR_INK_H = 20;
 const BRAND_SCALE = GEAR_INK_H / BRAND_MARK_H;
 
+/**
+ * The gear's touch box. It matches Home's header target: a 56 × 56 box (above
+ * the 48 × 48 minimum) plus hitSlop 20, so the effective target is 96 × 96.
+ * The box ends on the header container's right edge and the glyph is
+ * right-aligned inside it, keeping the ink on the page's 17px gutter.
+ */
+const GEAR_BOX = 56;
+const GEAR_HIT_SLOP = 20;
+/** The only press feedback: the shared scale spring, never a background wash. */
+const GEAR_PRESSED_SCALE = 0.94;
+
 function BrandMark() {
   return (
     <Svg
@@ -272,12 +284,12 @@ function BrandMark() {
 
 /** brandTopbarHTML(): brand on the left → #/home, gear on the right → #/settings.
  *
- *  Both slots are handed to the shared <TopBar>; only their 26×34 brand and
- *  36×36 disc geometry lives here. Neither carries a horizontal offset or
- *  padding: TopBar's row is exactly the tab bar's content width (screen − 34,
- *  i.e. the 17px inset on both edges) and spaces the two slots apart. The brand
- *  ink starts on the pill's 17px vertical and the gear glyph's right edge ends
- *  on the plus's 17px vertical. */
+ *  Both slots are handed to the shared <TopBar>; the brand keeps its 26×34
+ *  geometry and the gear is a 56×56 touch box (hitSlop 20) whose glyph is
+ *  right-aligned, so its ink still ends on the 17px gutter. Neither carries a
+ *  horizontal offset or padding: TopBar's row is exactly the tab bar's content
+ *  width (screen − 34, i.e. the 17px inset on both edges) and spaces the two
+ *  slots apart. */
 const PoolsTopbar = memo(function PoolsTopbarView({
   onHome,
   onSettings,
@@ -300,15 +312,16 @@ const PoolsTopbar = memo(function PoolsTopbarView({
         </Pressable>
       }
       right={
-        <Pressable
-          style={({ pressed }) => [styles.gear, pressed && styles.gearPressed]}
-          hitSlop={24}
+        <ScalePressable
+          style={styles.gear}
+          pressedScale={GEAR_PRESSED_SCALE}
+          hitSlop={GEAR_HIT_SLOP}
           onPress={onSettings}
           accessibilityRole="button"
           accessibilityLabel={t('pools.settingsA11y')}
         >
           <Icon name="settings" size={24} color={colors.text} />
-        </Pressable>
+        </ScalePressable>
       }
     />
   );
@@ -883,15 +896,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   gear: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: GEAR_BOX,
+    height: GEAR_BOX,
+    borderRadius: GEAR_BOX / 2,
     // The glyph is right-aligned so its visible edge lands on the 17px gutter,
-    // not 6px inside it; the 36px disc still stops on the same vertical.
+    // not inset by the box's centring slack. The box itself is transparent: no
+    // background, ripple or pressed wash of any kind.
     alignItems: 'flex-end',
     justifyContent: 'center',
+    backgroundColor: 'transparent',
   },
-  gearPressed: { backgroundColor: 'rgba(255,255,255,0.08)' },
 
   /* list ---------------------------------------------------------------- */
   content: { paddingHorizontal: GUTTER },

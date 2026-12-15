@@ -77,6 +77,7 @@ import { useCoach } from '../components/CoachMark';
 import ScalePressable from '../components/Pressable/ScalePressable';
 import { TopBar } from '../components/TopBar';
 import { useStore, type Pool, type Wallpaper } from '../store/state';
+import { FREE_PHOTO_LIMIT, FREE_RULE_LIMIT } from '../services/licence';
 import { useT } from '../i18n';
 import { colors, radius, space, timing } from '../theme';
 import type { RootStackParamList } from '../../App';
@@ -545,6 +546,54 @@ function Sheet({ visible, title, onClose, children }: SheetProps) {
     </Modal>
   );
 }
+
+/* ------------------------------------------------------ licence limit sheet */
+
+/**
+ * The free-tier ceiling sheet shared by the photo walls (PoolScreen imports it
+ * from here rather than keeping a second copy of the sheet chrome). It states
+ * both ceilings, whichever action was actually blocked, and its one 去激活
+ * action leaves the next screen (设置 → 许可证) to open itself.
+ */
+export const LicenceLimitSheet = memo(function LicenceLimitSheet({
+  visible,
+  onClose,
+  onActivate,
+}: {
+  visible: boolean;
+  onClose: () => void;
+  onActivate: () => void;
+}) {
+  const t = useT();
+  return (
+    <Sheet
+      visible={visible}
+      title={t('settings.limit.title')}
+      onClose={onClose}
+    >
+      <Text style={styles.sheetDesc}>
+        {t('settings.limit.photoMessage', { count: FREE_PHOTO_LIMIT })}
+      </Text>
+      <Text style={styles.sheetDesc}>
+        {t('settings.limit.ruleMessage', { count: FREE_RULE_LIMIT })}
+      </Text>
+      <View style={styles.sheetFoot}>
+        <Pressable
+          style={({ pressed }) => [
+            styles.btn,
+            styles.btnPrimary,
+            pressed && styles.btnPressed,
+          ]}
+          onPress={onActivate}
+          accessibilityRole="button"
+          accessibilityLabel={t('settings.limit.activate')}
+        >
+          <Text style={styles.btnText}>{t('settings.limit.activate')}</Text>
+        </Pressable>
+      </View>
+    </Sheet>
+  );
+});
 
 /* ------------------------------------------------------------- filter chip */
 

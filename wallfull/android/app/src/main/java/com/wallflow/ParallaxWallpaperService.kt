@@ -1379,10 +1379,10 @@ class ParallaxWallpaperService : WallpaperService() {
 
         /**
          * Per-frame low-pass factor for the drawn position: each frame moves
-         * `position` 8 % of the remaining distance toward the sensor target, so
+         * `position` 10 % of the remaining distance toward the sensor target, so
          * a quick tilt glides over a few frames instead of jumping.
          */
-        internal const val POSITION_SMOOTHING_ALPHA = 0.12f
+        internal const val POSITION_SMOOTHING_ALPHA = 0.10f
 
         /** Per-sample low-pass factor for the raw gyroscope (smooth but responsive). */
         private const val GYRO_FILTER_ALPHA = 0.15f
@@ -1401,15 +1401,15 @@ class ParallaxWallpaperService : WallpaperService() {
         private const val DEGREES_TO_RADIANS = 0.017453292f
 
         /** One photo per realistic wrist tilt: ~15° of lateral roll. */
-        internal const val ANGLE_PER_PHOTO_DEGREES = 12f
+        internal const val ANGLE_PER_PHOTO_DEGREES = 15f
 
         /** The resting dead zone: the first 1.5° of tilt does not move the photo. */
         internal const val TILT_DEAD_ZONE_DEGREES = 1.5f
 
         /**
-         * The in-app preview's own mapping: 10 % less sensitive than the live
-         * wallpaper, so the same wrist tilt advances 10 % less there. It keeps
-         * the service's [TILT_DEAD_ZONE_DEGREES] and only widens the step.
+         * The in-app preview's own mapping: derived from the live wallpaper's
+         * [ANGLE_PER_PHOTO_DEGREES] so both advance the same amount for the
+         * same wrist tilt.
          */
         internal const val PREVIEW_ANGLE_PER_PHOTO_DEGREES =
             ANGLE_PER_PHOTO_DEGREES

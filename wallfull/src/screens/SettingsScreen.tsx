@@ -286,7 +286,7 @@ import {
 } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 import { Icon } from '../components/Icon';
@@ -317,8 +317,11 @@ import {
 } from '../services/sync';
 import { success as successHaptic, warn as warnHaptic } from '../services/haptics';
 import {
+  FREE_PHOTO_LIMIT,
+  FREE_RULE_LIMIT,
   MAX_CODE_INPUT,
   activate,
+  consumeLicenceSheetRequest,
   deactivate,
   licenceFromSettings,
   type ActivationError,
@@ -2299,6 +2302,11 @@ const LicenseBody = memo(function LicenseBody() {
 
   const [key, setKey] = useState('');
   const [status, setStatus] = useState<string | null>(null);
+  /** 激活后's heading carries the live accent; one array per accent value. */
+  const afterTitleStyle = useMemo(
+    () => [styles.compareTitle, { color: accent }],
+    [accent],
+  );
 
   const handleActivate = useCallback(() => {
     const result = activate(key);
@@ -2319,6 +2327,40 @@ const LicenseBody = memo(function LicenseBody() {
 
   return (
     <>
+      {/* 激活前 vs 激活后 — the one place the free ceilings and what Pro adds
+          are shown side by side, before the code field or the 已激活 rows. */}
+      <View style={styles.compareCard}>
+        <View style={styles.compareColumn}>
+          <Text style={styles.compareTitle}>
+            {t('settings.license.compare.beforeTitle')}
+          </Text>
+          <Text style={styles.compareItem}>
+            {t('settings.license.compare.beforePhotos', {
+              count: FREE_PHOTO_LIMIT,
+            })}
+          </Text>
+          <Text style={styles.compareItem}>
+            {t('settings.license.compare.beforeRules', {
+              count: FREE_RULE_LIMIT,
+            })}
+          </Text>
+        </View>
+        <View style={styles.compareDivider} />
+        <View style={styles.compareColumn}>
+          <Text style={afterTitleStyle}>
+            {t('settings.license.compare.afterTitle')}
+          </Text>
+          <Text style={styles.compareItem}>
+            {t('settings.license.compare.afterPhotos')}
+          </Text>
+          <Text style={styles.compareItem}>
+            {t('settings.license.compare.afterRules')}
+          </Text>
+          <Text style={styles.compareItem}>
+            {t('settings.license.compare.afterLive')}
+          </Text>
+        </View>
+      </View>
       <SheetRow
         label={t('settings.license.status')}
         control={
@@ -3247,6 +3289,17 @@ export default function SettingsScreen() {
   }, []);
 
   /**
+   * A limit sheet's 去激活 leaves a pending request and pushes this screen;
+   * consume it exactly once when 设置 gains focus so 许可证 opens by itself.
+   * An ordinary visit to 设置 (no pending request) stays on the list.
+   */
+  useFocusEffect(
+    useCallback(() => {
+      if (consumeLicenceSheetRequest()) setSheet(LICENSE_SHEET);
+    }, []),
+  );
+
+  /**
    * The one update check. The language picks the mirror (zh → Gitee,
    * en → GitHub); the service never throws, so every path ends in either the
    * inline 已是最新 / 网络不可用 line or the release-notes sheet.
@@ -3785,6 +3838,35 @@ const styles = StyleSheet.create({
   /** A paragraph block in a sheet body (the 确认恢复 step, the licence note). */
   sheetNote: { paddingTop: 4, paddingBottom: 16, gap: 8 },
   sheetNoteText: { color: colors.text2, fontSize: 13, lineHeight: 19 },
+
+  /**
+   * 许可证's 激活前 / 激活后 comparison: two equal columns on one surface-2
+   * plate, separated by a hairline, sitting above the status rows.
+   */
+  compareCard: {
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    gap: 14,
+    marginTop: 2,
+    marginBottom: 8,
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    borderRadius: CARD_RADIUS,
+    backgroundColor: colors.surface2,
+  },
+  compareColumn: { flex: 1, gap: 6 },
+  compareDivider: {
+    width: StyleSheet.hairlineWidth,
+    backgroundColor: colors.line,
+  },
+  compareTitle: {
+    color: colors.text3,
+    fontSize: 13,
+    fontWeight: '700',
+    letterSpacing: -0.1,
+    lineHeight: 18,
+  },
+  compareItem: { color: colors.text2, fontSize: 13, lineHeight: 18 },
 
   // ---------------------------------------------------------- sheet controls
   radio: {

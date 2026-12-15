@@ -40,13 +40,17 @@
  *   handle  a downward swipe dismisses when dy > 60px or vy > 0.6px/ms
  * Both run on the core Animated API with useNativeDriver.
  *
- * Trigger kinds now number nine: the five the RN Rule union already carried
+ * Trigger kinds now number ten: the five the RN Rule union already carried
  * (daily / interval / screen / weekday / battery) plus wifi, bluetooth,
- * parallax and sunrise. Configs keep the store's keys — `at`, `minutes`, `days`,
- * `threshold`, `ssid`, `name`, `when` — because that is what RuleScreen,
+ * unlock, parallax and sunrise. Configs keep the store's keys — `at`, `minutes`,
+ * `days`, `threshold`, `ssid`, `name`, `when` — because that is what RuleScreen,
  * services/scheduler and native/rules.ts read. `weekday` gained `at`, so a rule
  * can say "Mon–Fri at 07:30" instead of only "on these days"; native/rules.ts
  * already schedules weekday alarms from `config.at` + `config.days`.
+ *
+ * `unlock` (每次解锁切换) fires on Android's ACTION_USER_PRESENT through
+ * ScreenOnReceiver / RuleRunner, so its config stays empty: like `screen`, it
+ * has no time, threshold or SSID.
  *
  * 陀螺仪壁纸 (parallax) has **no time and no weekday config**. It is event driven:
  * enabling the rule applies the stack saved on the 陀螺仪壁纸 page immediately (by
@@ -54,14 +58,11 @@
  * ever opened) and keeps it applied — every app start / wallpaper change
  * re-asserts it. The form therefore shows only an explanation for this trigger,
  * never a TimeWheel or the weekday chips, and Save persists an empty config.
- * A legacy `unlock` rule is read as `parallax`; its stored `at` / `days` are
- * simply ignored and dropped on the next save.
  *
- * `bluetooth`, `parallax` and `sunrise` are not in the Rule union yet
- * (store/state.ts is out of scope for this change), so they are persisted
- * verbatim through the `toRuleTrigger()` cast below; unknown kinds already
- * degrade gracefully in the read-only screens (RulesScreen falls back to the
- * clock glyph, RuleScreen to generic copy).
+ * `bluetooth` and `sunrise` are not in the Rule union yet, so they are
+ * persisted verbatim through the `toRuleTrigger()` cast below; unknown kinds
+ * already degrade gracefully in the read-only screens (RulesScreen falls back
+ * to the clock glyph, RuleScreen to generic copy).
  *
  * Time editing is `components/TimeWheel.tsx`: a 46pt field in the same rhythm
  * as the inputs that shows `HH:MM` and opens the platform's own time picker
@@ -111,9 +112,9 @@
  * first and only then calls `store.deleteRule`; the panel still slides away
  * normally and the detail screen leaves the stack once the motion ends.
  *
- * The chooser is a wrapped 3-per-row grid of small tiles — nine kinds in three
- * full rows — inside the same ScrollView body, so the taller grid still plays
- * in with the 380ms motion and scrolls when the viewport is short.
+ * The chooser is a wrapped 3-per-row grid of small tiles — ten kinds in four
+ * rows (the last row padded) — inside the same ScrollView body, so the taller
+ * grid still plays in with the 380ms motion and scrolls when the viewport is short.
  *
  * Validation is per trigger (`handleSave`), so the persisted config is exactly
  * what the user picked instead of a silently coerced default: an interval must
@@ -220,6 +221,7 @@ type TriggerType =
   | 'daily'
   | 'interval'
   | 'screen'
+  | 'unlock'
   | 'weekday'
   | 'battery'
   | 'wifi'
@@ -235,6 +237,8 @@ const TRIGGERS: { type: TriggerType; labelKey: string; icon: IconName }[] = [
   { type: 'daily', labelKey: 'editor.trigger.daily', icon: 'clock' },
   { type: 'interval', labelKey: 'editor.trigger.interval', icon: 'refresh' },
   { type: 'screen', labelKey: 'editor.trigger.screen', icon: 'cellphone' },
+  // 每次解锁切换 — ACTION_USER_PRESENT (the separate unlock trigger, not parallax).
+  { type: 'unlock', labelKey: 'editor.trigger.unlock', icon: 'lock' },
   { type: 'weekday', labelKey: 'editor.trigger.weekday', icon: 'calendar' },
   { type: 'battery', labelKey: 'editor.trigger.battery', icon: 'battery' },
   { type: 'wifi', labelKey: 'editor.trigger.wifi', icon: 'wifi' },
@@ -765,15 +769,12 @@ export function RuleEditorSheet({
   useEffect(() => {
     if (!visible) return;
     const config = (rule?.config ?? {}) as Record<string, unknown>;
-    // A persisted legacy `unlock` rule opens as the replacing `parallax` form;
-    // saving then writes the new trigger. Other unknown kinds degrade to daily.
+    // `unlock` is a real trigger again and opens as its own form. Unknown kinds
+    // still degrade to daily.
     const rawTrigger = rule?.trigger as string | undefined;
-    const storedTrigger: TriggerType =
-      rawTrigger === 'unlock'
-        ? 'parallax'
-        : isTriggerType(rawTrigger)
-          ? rawTrigger
-          : 'daily';
+    const storedTrigger: TriggerType = isTriggerType(rawTrigger)
+      ? rawTrigger
+      : 'daily';
     setName(rule?.name ?? '');
     setTrigger(storedTrigger);
     setAt(normalizeTime(typeof config.at === 'string' ? config.at : '08:00'));
@@ -1180,6 +1181,8 @@ export function RuleEditorSheet({
         });
       case 'parallax':
         return t('editor.next.parallax');
+      case 'unlock':
+        return t('editor.next.unlock');
       case 'screen':
         return t('editor.next.screenOff');
       default:

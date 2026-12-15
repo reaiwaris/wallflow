@@ -959,11 +959,26 @@ export const en: Dictionary = {
       offlineNote: 'Offline check; no network access',
       activated: 'Activated',
       deactivated: 'Deactivated',
+      compare: {
+        beforeTitle: 'Before activation',
+        afterTitle: 'After activation',
+        beforePhotos: '{count} photos',
+        beforeRules: '{count} rules',
+        afterPhotos: 'Unlimited photos',
+        afterRules: 'Unlimited rules',
+        afterLive: 'Live Photos and live wallpapers',
+      },
       error: {
         empty: 'Enter a license key',
         format: 'The format must be WF-XXXX-XXXX-XXXX',
         checksum: 'Checksum failed. Check the key.',
       },
+    },
+    limit: {
+      title: 'Free plan limits',
+      photoMessage: 'The free plan saves up to {count} photos',
+      ruleMessage: 'Create up to {count} rules. Activate to remove the limit.',
+      activate: 'Activate',
     },
     premium: {
       line1:

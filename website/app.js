@@ -3,8 +3,8 @@
   'use strict';
 
   var LINKS = {
-    zh: 'https://gitee.com/warisablimit/wallflow/releases/latest',
-    en: 'https://github.com/reaiwaris/wallflow/releases/latest',
+    zh: 'https://gitee.com/warisablimit/wallflow/releases/download/v1.0.6/WallFlow-RN.apk',
+    en: 'https://github.com/reaiwaris/wallflow/releases/download/v1.0.6/WallFlow-1.0.6.apk',
   };
 
   var I18N = {
@@ -16,7 +16,10 @@
       'hero.lead': 'WallFlow 只做一件事：替你可靠地换壁纸。导入自己的照片，描述「什么时候该换」，剩下的交给它。',
       'hero.download': '下载 APK · v1.0.6',
       'hero.more': '看看功能',
-      'hero.p1': '无需账号 · 不联网 · 无广告', 'hero.p2': 'Android 8.0+', 'hero.p3': '内置 127 张默认壁纸',
+      'hero.p1': '无需账号 · 不联网 · 无广告', 'hero.p2': 'Android 8.0+', 'hero.p3': '内置 8 张默认壁纸',
+      'hero.bubble.triggers': '8 种触发方式',
+      'hero.bubble.framing': '位置记忆',
+      'hero.bubble.wallpapers': '内置 8 张默认壁纸',
 
       'marquee.1': '自动换壁纸', 'marquee.2': '锁屏 + 主屏', 'marquee.3': '位置记忆',
       'marquee.4': '实况图', 'marquee.5': '陀螺仪动态壁纸', 'marquee.6': 'WebDAV 同步',
@@ -63,13 +66,13 @@
       'dl.lead': '支持 Android 8.0 及以上。安装后建议在权限页开启「忽略电池优化」与「精准闹钟」，后台切换更稳定。',
       'dl.version': 'WallFlow v1.0.6', 'dl.meta': 'Android 8.0+ · 83 MB · 完全离线',
       'dl.download': '下载 APK',
-      'dl.hint': '按钮会按当前语言自动选择来源：中文走 Gitee，English 走 GitHub。',
+      'dl.hint': '按钮会按当前语言从对应来源直接下载 APK：中文走 Gitee，English 走 GitHub。',
       'dl.site': '官网',
 
       'about.title': 'WallFlow',
       'about.d': '一款完全离线的 Android 壁纸应用，用 React Native 与 Kotlin 写成。没有账号，没有广告，没有跟踪。',
       'about.contact': '联系作者',
-      'footer.note': '专有软件，保留所有权利。演示包内置壁纸仅用于本地测试。',
+      'footer.note': '专有软件，保留所有权利。演示包内置壁纸仅用于本地测试。壁纸来自 Pexels。',
 
       title: 'WallFlow · 让壁纸自己换',
       desc: 'WallFlow 是一款离线优先的 Android 壁纸应用：自动换壁纸规则、专辑整理、位置记忆、实况图，以及陀螺仪驱动的动态壁纸。',
@@ -83,7 +86,10 @@
       'hero.lead': 'WallFlow does one thing: it changes your wallpaper for you, reliably. Import your own photos, describe when it should change, and forget about it.',
       'hero.download': 'Download APK · v1.0.6',
       'hero.more': 'See features',
-      'hero.p1': 'No account · No network · No ads', 'hero.p2': 'Android 8.0+', 'hero.p3': '127 bundled wallpapers',
+      'hero.p1': 'No account · No network · No ads', 'hero.p2': 'Android 8.0+', 'hero.p3': '8 bundled wallpapers',
+      'hero.bubble.triggers': '8 triggers',
+      'hero.bubble.framing': 'Framing',
+      'hero.bubble.wallpapers': '8 wallpapers',
 
       'marquee.1': 'Auto rotation', 'marquee.2': 'Lock + home screen', 'marquee.3': 'Framing memory',
       'marquee.4': 'Live Photos', 'marquee.5': 'Gyroscope wallpaper', 'marquee.6': 'WebDAV sync',
@@ -130,13 +136,13 @@
       'dl.lead': 'Android 8.0 and above. Enable “Ignore battery optimisation” and “Exact alarms” in the permissions page for reliable background switching.',
       'dl.version': 'WallFlow v1.0.6', 'dl.meta': 'Android 8.0+ · 83 MB · Fully offline',
       'dl.download': 'Download APK',
-      'dl.hint': 'The button follows the current language: Gitee for Chinese, GitHub for English.',
+      'dl.hint': 'The button downloads the APK directly from the matching source: Gitee for Chinese, GitHub for English.',
       'dl.site': 'Website',
 
       'about.title': 'WallFlow',
       'about.d': 'An offline-first Android wallpaper app, written in React Native and Kotlin. No account, no ads, no tracking.',
       'about.contact': 'Contact',
-      'footer.note': 'Proprietary. All rights reserved. Bundled demo wallpapers are for local testing only.',
+      'footer.note': 'Proprietary. All rights reserved. Bundled demo wallpapers are for local testing only. Wallpapers from Pexels.',
 
       title: 'WallFlow · Your wallpaper, on autopilot',
       desc: 'WallFlow is an offline-first Android wallpaper manager: automated rotation rules, albums, framing memory, Live Photos and a gyroscope parallax live wallpaper.',

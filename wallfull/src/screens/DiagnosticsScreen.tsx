@@ -149,6 +149,7 @@ const TRIGGER_LABEL_KEY: Record<ScheduledTrigger, string> = {
   daily: 'editor.trigger.daily',
   interval: 'editor.trigger.interval',
   screen: 'editor.trigger.screen',
+  unlock: 'editor.trigger.unlock',
   battery: 'editor.trigger.battery',
   weekday: 'rule.workdays',
   wifi: 'editor.trigger.wifi',

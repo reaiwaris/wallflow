@@ -4,17 +4,25 @@ import type { Pool, Rule, Wallpaper } from './state';
 import { DEMO_IMAGES } from './assets.generated';
 
 /**
- * Demo content built from the bundled wallpaper mock set, so a fresh install
- * looks like the real product instead of an empty shell.
+ * Demo content built from the bundled wallpaper set, so a fresh install looks
+ * like the real product instead of an empty shell.
+ *
+ * The eight photos are the curated library (wp01 … wp08), and the Chinese
+ * source names are the wallpaper titles. One favourites album holds all of
+ * them; two inactive demo rules (gyroscope parallax and unlock) point at the
+ * whole set so the user can switch them on without picking images first.
  */
 
-const POOLS: { id: string; name: string; range: [number, number] }[] = [
-  { id: 'pool-featured', name: '精选', range: [0, 22] },
-  { id: 'pool-nature', name: '自然', range: [22, 43] },
-  { id: 'pool-city', name: '城市', range: [43, 64] },
-  { id: 'pool-night', name: '夜色', range: [64, 85] },
-  { id: 'pool-light', name: '光影', range: [85, 106] },
-  { id: 'pool-abstract', name: '抽象', range: [106, 127] },
+/** Titles of the eight bundled photos, in wp01 … wp08 order. */
+const TITLES = [
+  '大本钟',
+  '挪威',
+  '摩天轮',
+  '沙漠',
+  '海边日落',
+  '花朵',
+  '阿尔卑斯',
+  '雨晚',
 ];
 
 function assetInfo(index: number): { uri: string; width: number; height: number } {
@@ -22,8 +30,8 @@ function assetInfo(index: number): { uri: string; width: number; height: number 
   const resolved = Image.resolveAssetSource(module);
   return {
     uri: resolved?.uri ?? '',
-    width: resolved?.width || 720,
-    height: resolved?.height || 1280,
+    width: resolved?.width || 1080,
+    height: resolved?.height || 1920,
   };
 }
 
@@ -33,10 +41,10 @@ export function seedWallpapers(): Wallpaper[] {
     return {
       id: `demo-${index + 1}`,
       uri: source.uri,
-      title: `壁纸 ${index + 1}`,
+      title: TITLES[index] ?? `壁纸 ${index + 1}`,
       width: source.width,
       height: source.height,
-      favorite: index < 8,
+      favorite: true,
       createdAt: Date.now() - index * 3_600_000,
     };
   });
@@ -44,71 +52,36 @@ export function seedWallpapers(): Wallpaper[] {
 
 export const demoPools: Pool[] = [
   { id: 'favorites', name: '我的喜欢', kind: 'favorites' },
-  ...POOLS.map((pool) => ({ id: pool.id, name: pool.name, kind: 'user' as const })),
 ];
 
 export function demoPoolItems(wallpapers: Wallpaper[]) {
-  const items: { poolId: string; wallpaperId: string; orderIndex: number }[] = [];
-
-  wallpapers.forEach((wallpaper, index) => {
-    if (wallpaper.favorite) {
-      items.push({ poolId: 'favorites', wallpaperId: wallpaper.id, orderIndex: index });
-    }
-    const pool = POOLS.find((entry) => index >= entry.range[0] && index < entry.range[1]);
-    if (pool) {
-      items.push({
-        poolId: pool.id,
-        wallpaperId: wallpaper.id,
-        orderIndex: index - pool.range[0],
-      });
-    }
-  });
-
-  return items;
-}
-
-function idsFor(wallpapers: Wallpaper[], poolId: string): string[] {
-  const pool = POOLS.find((entry) => entry.id === poolId);
-  if (!pool) return [];
-  return wallpapers
-    .filter((_, index) => index >= pool.range[0] && index < pool.range[1])
-    .map((wallpaper) => wallpaper.id);
+  return wallpapers.map((wallpaper, index) => ({
+    poolId: 'favorites',
+    wallpaperId: wallpaper.id,
+    orderIndex: index,
+  }));
 }
 
 export function demoRules(wallpapers: Wallpaper[]): Rule[] {
-  const featured = idsFor(wallpapers, 'pool-featured');
-  const nature = idsFor(wallpapers, 'pool-nature');
-  const city = idsFor(wallpapers, 'pool-city');
+  const ids = wallpapers.map((wallpaper) => wallpaper.id);
 
   return [
     {
-      id: 'rule-rotation',
-      name: '每四小时切换一次壁纸',
-      trigger: 'interval',
-      config: { minutes: 240 },
-      targetPoolId: 'pool-featured',
-      screens: { lock: featured, home: featured },
+      id: 'rule-parallax',
+      name: '陀螺仪壁纸',
+      trigger: 'parallax',
+      config: { target: 'both' },
+      screens: { lock: ids, home: ids },
       order: { lock: 'sequence', home: 'sequence' },
       active: false,
     },
     {
-      id: 'rule-daily',
-      name: '每天 8 点换一张',
-      trigger: 'daily',
-      config: { at: '08:00' },
-      targetPoolId: 'pool-nature',
-      screens: { lock: nature, home: nature },
-      order: { lock: 'shuffle', home: 'shuffle' },
-      active: false,
-    },
-    {
-      id: 'rule-screen',
-      name: '每次亮屏切换',
-      trigger: 'screen',
+      id: 'rule-unlock',
+      name: '每次解锁切换',
+      trigger: 'unlock',
       config: {},
-      targetPoolId: 'pool-city',
-      screens: { lock: city, home: city },
-      order: { lock: 'random', home: 'random' },
+      screens: { lock: ids, home: ids },
+      order: { lock: 'sequence', home: 'sequence' },
       active: false,
     },
   ];
