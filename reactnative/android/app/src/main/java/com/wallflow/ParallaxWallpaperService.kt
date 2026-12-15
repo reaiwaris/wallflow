@@ -1062,15 +1062,19 @@ class ParallaxWallpaperService : WallpaperService() {
             canvas.drawColor(BACKGROUND)
             val previousAlpha = layerPaint.alpha
             try {
-                // Crossfade again: the old photo stays fully visible while the
-                // new one fades in over it, so the change reads as a gradual
-                // dissolve instead of a dip to dark.
-                layerPaint.alpha = 255
+                // Complementary dissolve: the old photo dims as the new one
+                // rises, so the two always sum to one and neither is drawn
+                // fully opaque under the other (that would read as a double
+                // exposure), while the frame never dips to black.
+                val blend = easePageStep(fraction)
+                layerPaint.alpha = ((1f - blend) * 255f).toInt().coerceIn(0, 255)
                 drawPage(canvas, base, width, height)
                 if (incoming != null) {
-                    val blend = easePageStep(fraction)
                     layerPaint.alpha = (blend * 255f).toInt().coerceIn(0, 255)
                     drawPage(canvas, incoming, width, height)
+                } else {
+                    layerPaint.alpha = 255
+                    drawPage(canvas, base, width, height)
                 }
             } finally {
                 layerPaint.alpha = previousAlpha
@@ -1362,7 +1366,7 @@ class ParallaxWallpaperService : WallpaperService() {
          * `position` 8 % of the remaining distance toward the sensor target, so
          * a quick tilt glides over a few frames instead of jumping.
          */
-        private const val POSITION_SMOOTHING_ALPHA = 0.12f
+        internal const val POSITION_SMOOTHING_ALPHA = 0.12f
 
         /** Per-sample low-pass factor for the raw gyroscope (smooth but responsive). */
         private const val GYRO_FILTER_ALPHA = 0.15f
@@ -1381,7 +1385,7 @@ class ParallaxWallpaperService : WallpaperService() {
         private const val DEGREES_TO_RADIANS = 0.017453292f
 
         /** One photo per realistic wrist tilt: ~15° of lateral roll. */
-        internal const val ANGLE_PER_PHOTO_DEGREES = 15f
+        internal const val ANGLE_PER_PHOTO_DEGREES = 12f
 
         /** The resting dead zone: the first 1.5° of tilt does not move the photo. */
         internal const val TILT_DEAD_ZONE_DEGREES = 1.5f
@@ -1515,7 +1519,14 @@ class ParallaxTiltModule(private val context: ReactApplicationContext) :
                 var next = ParallaxWallpaperService.previewPhotosForTilt(relative) %
                     layerCount.toFloat()
                 if (next < 0f) next += layerCount
-                position = next
+                // Same per-sample smoothing the wallpaper service applies, so a
+                // preview and the live wallpaper answer a tilt identically.
+                val countF = layerCount.toFloat()
+                var delta = next - position
+                if (delta > countF / 2f) delta -= countF
+                if (delta < -countF / 2f) delta += countF
+                position = (position + delta * ParallaxWallpaperService.POSITION_SMOOTHING_ALPHA) % countF
+                if (position < 0f) position += countF
                 val now = SystemClock.elapsedRealtime()
                 if (now - lastEmitAt >= TILT_EMIT_INTERVAL_MS) {
                     lastEmitAt = now

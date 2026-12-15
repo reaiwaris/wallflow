@@ -120,15 +120,36 @@ function pickRelease(payload: unknown): Record<string, unknown> | null {
     : payload && typeof payload === 'object'
       ? [payload]
       : [];
+
+  /*
+   * The two hosts do not agree on ordering: GitHub returns newest first, Gitee
+   * returns OLDEST first (v0.1.0 ahead of v1.0.3). Taking the first non-draft
+   * entry therefore reported "0.1.0" to every Chinese user and never offered an
+   * update. Pick the highest version instead of trusting the array order.
+   */
+  let best: Record<string, unknown> | null = null;
+  let bestVersion: ParsedVersion | null = null;
   for (const entry of list) {
     if (!entry || typeof entry !== 'object') continue;
     const release = entry as Record<string, unknown>;
     if (release.draft === true) continue;
-    if (typeof release.tag_name === 'string' && release.tag_name.trim()) {
-      return release;
+    const tag = typeof release.tag_name === 'string' ? release.tag_name : '';
+    const version = parseVersion(tag);
+    if (!version) continue;
+    if (!bestVersion || compareVersion(version, bestVersion) > 0) {
+      best = release;
+      bestVersion = version;
     }
   }
-  return null;
+  return best;
+}
+
+/** Lexicographic major.minor.patch comparison: 1 when a > b. */
+function compareVersion(a: ParsedVersion, b: ParsedVersion): number {
+  for (let index = 0; index < 3; index += 1) {
+    if (a[index] !== b[index]) return a[index] - b[index];
+  }
+  return 0;
 }
 
 /** Turn one release payload into the result, or the failure shape. */
