@@ -15,6 +15,7 @@ import android.graphics.Shader
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
+import android.os.Build
 import android.hardware.SensorManager
 import android.net.Uri
 import android.os.Handler
@@ -961,11 +962,26 @@ class ParallaxWallpaperService : WallpaperService() {
                 return
             }
 
+            /*
+             * Hardware canvas: two full-screen bitmaps blended every frame are
+             * cheap on the GPU and expensive on a software canvas, which is what
+             * made the wallpaper feel a step behind the in-app preview. Fall back
+             * to the software canvas only on API < 26 or when the hardware one
+             * is refused.
+             */
             val canvas = try {
-                holder.lockCanvas()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    holder.lockHardwareCanvas()
+                } else {
+                    holder.lockCanvas()
+                }
             } catch (error: Throwable) {
-                Log.w(TAG, "could not lock the wallpaper canvas", error)
-                null
+                try {
+                    holder.lockCanvas()
+                } catch (fallback: Throwable) {
+                    Log.w(TAG, "could not lock the wallpaper canvas", fallback)
+                    null
+                }
             }
             if (canvas == null) {
                 Log.w(TAG, "wallpaper canvas unavailable; keeping the last frame")
