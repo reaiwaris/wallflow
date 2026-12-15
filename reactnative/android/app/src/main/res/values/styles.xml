@@ -4,6 +4,10 @@
     <style name="AppTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
         <!-- Customize your theme here. -->
         <item name="android:editTextBackground">@drawable/rn_edit_text_material</item>
+        <!-- Matches the JS startup veil, so the hand-off has no white flash. -->
+        <item name="android:windowBackground">@color/wallflow_bg</item>
+        <item name="android:statusBarColor">@color/wallflow_bg</item>
+        <item name="android:navigationBarColor">@color/wallflow_bg</item>
     </style>
 
 </resources>

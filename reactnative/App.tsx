@@ -185,6 +185,7 @@ import { importImages } from './src/services/importer';
 import { startScheduler } from './src/services/scheduler';
 import { useStore } from './src/store/state';
 import { useT } from './src/i18n';
+import StartupSplash from './src/components/StartupSplash';
 import { colors, space } from './src/theme';
 
 /**
@@ -1030,6 +1031,7 @@ function Shell({ firstRun }: ShellProps) {
           onSkip={handleCoachSkip}
         />
       ) : null}
+      <StartupSplash />
     </View>
   );
 }

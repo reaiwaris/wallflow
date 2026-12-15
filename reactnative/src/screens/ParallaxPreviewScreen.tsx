@@ -196,13 +196,13 @@ export default function ParallaxPreviewScreen() {
   const nextIndex = count > 1 ? (baseIndex + 1) % count : baseIndex;
   const baseUri = uris[baseIndex] ?? uris[0];
   const nextUri = uris[nextIndex] ?? baseUri;
-  // Sequential fade, matching the wallpaper service: the old photo fades out
-  // over the first half, the new one fades in over the second. The two are
-  // never visible at the same time, so there is no double exposure.
-  const baseOpacity = blend < 0.5 ? 1 - blend * 2 : 0;
-  const nextOpacity = blend < 0.5 ? 0 : (blend - 0.5) * 2;
-  const showBase = count > 0 && baseOpacity > 0.001;
-  const showIncoming = count > 1 && nextOpacity > 0.001;
+  // Crossfade matching the wallpaper service: the old photo stays fully
+  // visible while the next one fades in over it, so the change reads as one
+  // continuous dissolve rather than a dip to dark.
+  const baseOpacity = 1;
+  const nextOpacity = blend;
+  const showBase = count > 0;
+  const showIncoming = count > 1 && fraction > 0.001;
 
   return (
     <View style={styles.root}>

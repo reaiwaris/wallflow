@@ -1062,22 +1062,15 @@ class ParallaxWallpaperService : WallpaperService() {
             canvas.drawColor(BACKGROUND)
             val previousAlpha = layerPaint.alpha
             try {
-                /*
-                 * A sequential fade, not a cross-dissolve: the old photo fades
-                 * out over the first half of the step and the new one fades in
-                 * over the second half, so the two images are never painted on
-                 * top of each other at the same time (no double exposure).
-                 */
-                val blend = easePageStep(fraction)
-                if (blend < 0.5f) {
-                    layerPaint.alpha = ((1f - blend * 2f) * 255f).toInt().coerceIn(0, 255)
-                    drawPage(canvas, base, width, height)
-                } else if (incoming != null) {
-                    layerPaint.alpha = ((blend - 0.5f) * 2f * 255f).toInt().coerceIn(0, 255)
+                // Crossfade again: the old photo stays fully visible while the
+                // new one fades in over it, so the change reads as a gradual
+                // dissolve instead of a dip to dark.
+                layerPaint.alpha = 255
+                drawPage(canvas, base, width, height)
+                if (incoming != null) {
+                    val blend = easePageStep(fraction)
+                    layerPaint.alpha = (blend * 255f).toInt().coerceIn(0, 255)
                     drawPage(canvas, incoming, width, height)
-                } else {
-                    layerPaint.alpha = 255
-                    drawPage(canvas, base, width, height)
                 }
             } finally {
                 layerPaint.alpha = previousAlpha
@@ -1369,7 +1362,7 @@ class ParallaxWallpaperService : WallpaperService() {
          * `position` 8 % of the remaining distance toward the sensor target, so
          * a quick tilt glides over a few frames instead of jumping.
          */
-        private const val POSITION_SMOOTHING_ALPHA = 0.2f
+        private const val POSITION_SMOOTHING_ALPHA = 0.12f
 
         /** Per-sample low-pass factor for the raw gyroscope (smooth but responsive). */
         private const val GYRO_FILTER_ALPHA = 0.15f
@@ -1388,10 +1381,10 @@ class ParallaxWallpaperService : WallpaperService() {
         private const val DEGREES_TO_RADIANS = 0.017453292f
 
         /** One photo per realistic wrist tilt: ~15° of lateral roll. */
-        internal const val ANGLE_PER_PHOTO_DEGREES = 10f
+        internal const val ANGLE_PER_PHOTO_DEGREES = 15f
 
         /** The resting dead zone: the first 1.5° of tilt does not move the photo. */
-        internal const val TILT_DEAD_ZONE_DEGREES = 1f
+        internal const val TILT_DEAD_ZONE_DEGREES = 1.5f
 
         /**
          * The in-app preview's own mapping: 10 % less sensitive than the live
