@@ -3,8 +3,8 @@
   'use strict';
 
   var LINKS = {
-    zh: 'https://gitee.com/warisablimit/wallflow/releases/download/v1.0.6/WallFlow-RN.apk',
-    en: 'https://github.com/reaiwaris/wallflow/releases/download/v1.0.6/WallFlow-1.0.6.apk',
+    zh: 'https://gitee.com/warisablimit/wallflow/releases/download/v1.0.7/WallFlow-RN.apk',
+    en: 'https://github.com/reaiwaris/wallflow/releases/download/v1.0.7/WallFlow-1.0.7.apk',
   };
 
   var I18N = {
@@ -14,7 +14,7 @@
       'hero.eyebrow': 'Android · 完全离线 · 无广告',
       'hero.title': '让壁纸<br><span class="accent">自己换。</span>',
       'hero.lead': 'WallFlow 只做一件事：替你可靠地换壁纸。导入自己的照片，描述「什么时候该换」，剩下的交给它。',
-      'hero.download': '下载 APK · v1.0.6',
+      'hero.download': '下载 APK · v1.0.7',
       'hero.more': '看看功能',
       'hero.p1': '无需账号 · 不联网 · 无广告', 'hero.p2': 'Android 8.0+', 'hero.p3': '内置 8 张默认壁纸',
       'hero.bubble.triggers': '8 种触发方式',
@@ -64,7 +64,7 @@
 
       'dl.eyebrow': '安装', 'dl.title': '下载 WallFlow',
       'dl.lead': '支持 Android 8.0 及以上。安装后建议在权限页开启「忽略电池优化」与「精准闹钟」，后台切换更稳定。',
-      'dl.version': 'WallFlow v1.0.6', 'dl.meta': 'Android 8.0+ · 83 MB · 完全离线',
+      'dl.version': 'WallFlow v1.0.7', 'dl.meta': 'Android 8.0+ · 83 MB · 完全离线',
       'dl.download': '下载 APK',
       'dl.hint': '按钮会按当前语言从对应来源直接下载 APK：中文走 Gitee，English 走 GitHub。',
       'dl.site': '官网',
@@ -84,7 +84,7 @@
       'hero.eyebrow': 'Android · Offline first · No ads',
       'hero.title': 'Let your wallpaper<br><span class="accent">change itself.</span>',
       'hero.lead': 'WallFlow does one thing: it changes your wallpaper for you, reliably. Import your own photos, describe when it should change, and forget about it.',
-      'hero.download': 'Download APK · v1.0.6',
+      'hero.download': 'Download APK · v1.0.7',
       'hero.more': 'See features',
       'hero.p1': 'No account · No network · No ads', 'hero.p2': 'Android 8.0+', 'hero.p3': '8 bundled wallpapers',
       'hero.bubble.triggers': '8 triggers',
@@ -134,7 +134,7 @@
 
       'dl.eyebrow': 'Install', 'dl.title': 'Download WallFlow',
       'dl.lead': 'Android 8.0 and above. Enable “Ignore battery optimisation” and “Exact alarms” in the permissions page for reliable background switching.',
-      'dl.version': 'WallFlow v1.0.6', 'dl.meta': 'Android 8.0+ · 83 MB · Fully offline',
+      'dl.version': 'WallFlow v1.0.7', 'dl.meta': 'Android 8.0+ · 83 MB · Fully offline',
       'dl.download': 'Download APK',
       'dl.hint': 'The button downloads the APK directly from the matching source: Gitee for Chinese, GitHub for English.',
       'dl.site': 'Website',
