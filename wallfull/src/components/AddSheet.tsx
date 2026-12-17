@@ -30,6 +30,14 @@
  * Options are 从相册导入 (react-native-image-picker via services/importer) and
  * 新建专辑 (name prompt → store pool). The close button reuses the MingCute
  * "add" glyph rotated 45°, because the Icon set ships no close glyph.
+ *
+ * Keyboard — the handle and header stay outside the KeyboardAvoidingView, so
+ * they are never covered or pushed away. Both modes share one scroll body
+ * (padding on iOS, height on Android) with keyboardShouldPersistTaps="handled";
+ * the 新建专辑 footer is a sibling of that scroll view, so it rides above the
+ * keyboard too. The TextInput asks the sheet to scroll itself above the reported
+ * keyboard top, keeping FIELD_REVEAL_GAP below it, and the iOS KAV offset is the
+ * panel's own distance from the window top.
  */
 import React, {
   useCallback,
@@ -42,16 +50,22 @@ import {
   Animated,
   Dimensions,
   Easing,
+  Keyboard,
   KeyboardAvoidingView,
   Modal,
   PanResponder,
   Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
   type LayoutChangeEvent,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  type ScrollViewInstance,
+  type TextInputInstance,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -75,13 +89,17 @@ const PANEL_MS = 380;
 const SCRIM_EASE = Easing.bezier(0.16, 1, 0.3, 1);
 /** cubic-bezier(0.22, 1, 0.36, 1) — "no overshoot on sheets" */
 const PANEL_EASE = Easing.bezier(0.22, 1, 0.36, 1);
+/** the window the panel is anchored to; the modal never rotates it */
+const WINDOW_HEIGHT = Dimensions.get('window').height;
 /** travel until the first onLayout can report the real panel height */
-const FALLBACK_TRAVEL = Dimensions.get('window').height;
+const FALLBACK_TRAVEL = WINDOW_HEIGHT;
 /** handle swipe-to-dismiss: dy > 60 or a downward flick faster than 0.6px/ms */
 const DISMISS_DY = 60;
 const DISMISS_VY = 0.6;
 /** the 38×4 handle is too thin to grab, so the touch area is padded out */
 const HANDLE_HIT_SLOP = { top: 12, bottom: 12, left: 60, right: 60 };
+/** Space kept between a revealed field and the top of the keyboard. */
+const FIELD_REVEAL_GAP = 12;
 
 export type AddSheetProps = {
   visible: boolean;
@@ -157,11 +175,68 @@ export function AddSheet({
   const [status, setStatus] = useState<string | null>(null);
   // the system picker is native and modal: refuse a second launch in flight
   const importingRef = useRef(false);
+  /** The name field, so the sheet can bring it above the keyboard on focus. */
+  const nameInputRef = useRef<TextInputInstance | null>(null);
+
+  /* ------------------------------------------------------- keyboard safety */
+  /** The body's one scroll view; the header stays pinned above it. */
+  const scrollRef = useRef<ScrollViewInstance | null>(null);
+  /** Last reported scroll offset — the origin a field reveal scrolls from. */
+  const scrollOffsetRef = useRef(0);
+  /** The input that is editing right now; keyboard events reveal it again. */
+  const focusedInputRef = useRef<TextInputInstance | null>(null);
+  /** Keyboard top in screen space; null while the keyboard is closed. */
+  const keyboardTopRef = useRef<number | null>(null);
+
+  /**
+   * Bring a field above the keyboard. `measure()` reports the input's real
+   * screen position, so the body scrolls by exactly the overlap it finds: an
+   * input that is already visible never moves.
+   */
+  const revealFocusedInput = useCallback((input: TextInputInstance | null) => {
+    focusedInputRef.current = input;
+    const keyboardTop = keyboardTopRef.current;
+    if (!input || keyboardTop === null) return;
+
+    input.measure((_x, _y, _width, height, _pageX, pageY) => {
+      const overlap = pageY + height - (keyboardTop - FIELD_REVEAL_GAP);
+      if (overlap <= 0) return;
+      scrollRef.current?.scrollTo({
+        y: scrollOffsetRef.current + overlap,
+        animated: true,
+      });
+    });
+  }, []);
+
+  // The keyboard reports its top once per opening: record it, then reveal the
+  // field that asked for focus (the usual first focus precedes this event).
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', event => {
+      keyboardTopRef.current = event.endCoordinates.screenY;
+      revealFocusedInput(focusedInputRef.current);
+    });
+    const hide = Keyboard.addListener('keyboardDidHide', () => {
+      keyboardTopRef.current = null;
+    });
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, [revealFocusedInput]);
+
+  const handleScroll = useCallback(
+    (event: NativeSyntheticEvent<NativeScrollEvent>) => {
+      scrollOffsetRef.current = event.nativeEvent.contentOffset.y;
+    },
+    [],
+  );
 
   /* ---------------------------------------------------------- sheet motion */
   // The Modal is mounted while the panel animates out, so unmounting really
   // happens after the motion instead of cutting it off.
   const [mounted, setMounted] = useState(visible);
+  /** Measured panel height as state: iOS needs it for the KAV offset. */
+  const [measuredHeight, setMeasuredHeight] = useState(0);
   // 0 = fully open, panelHeight = translateY(100%), i.e. just offscreen
   const sheetY = useRef(new Animated.Value(FALLBACK_TRAVEL)).current;
   const scrimOpacity = useRef(new Animated.Value(0)).current;
@@ -266,6 +341,9 @@ export function AddSheet({
 
   /** Every close ends here: unmount after the motion, then tell the parent. */
   const finishClose = useCallback(() => {
+    focusedInputRef.current = null;
+    keyboardTopRef.current = null;
+    setMeasuredHeight(0);
     mountedRef.current = false;
     setMounted(false);
     onCloseRef.current();
@@ -308,6 +386,9 @@ export function AddSheet({
     }
     if (!mountedRef.current) return;
     playClose(() => {
+      focusedInputRef.current = null;
+      keyboardTopRef.current = null;
+      setMeasuredHeight(0);
       mountedRef.current = false;
       setMounted(false);
     });
@@ -318,6 +399,7 @@ export function AddSheet({
       const { height } = event.nativeEvent.layout;
       if (height <= 0) return;
       panelHeight.current = height;
+      setMeasuredHeight(height);
       if (awaitingLayout.current) {
         awaitingLayout.current = false;
         playOpen();
@@ -415,6 +497,17 @@ export function AddSheet({
   const safeBottom = Math.max(insets.bottom, SAFE_BOTTOM_MIN);
   const message = busy ? t('pool.importing') : status;
 
+  /**
+   * The body's KeyboardAvoidingView sits inside the panel, so its frame is
+   * panel-relative: on iOS the offset that turns its computed overlap into the
+   * real one is the panel's own distance from the top of the window. Android
+   * already resizes the modal window, so there the offset stays 0.
+   */
+  const keyboardOffset =
+    Platform.OS === 'ios' && measuredHeight > 0
+      ? Math.max(0, WINDOW_HEIGHT - measuredHeight)
+      : 0;
+
   return (
     <Modal
       visible={mounted}
@@ -424,10 +517,7 @@ export function AddSheet({
       navigationBarTranslucent
       onRequestClose={requestClose}
     >
-      <KeyboardAvoidingView
-        style={styles.root}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
+      <View style={styles.root}>
         <Animated.View style={[styles.scrim, { opacity: scrimOpacity }]}>
           <Pressable
             style={StyleSheet.absoluteFill}
@@ -466,58 +556,82 @@ export function AddSheet({
             </Pressable>
           </View>
 
-          {mode === 'menu' ? (
-            <View style={[styles.body, { paddingBottom: insets.bottom + 22 }]}>
-              <View style={styles.group}>
-                <SheetRow
-                  icon="cellphone"
-                  label={t('pool.importFromAlbum')}
-                  onPress={() => {
-                    handleImport();
-                  }}
-                  dimmed={busy}
-                />
-                <SheetRow
-                  icon="folder"
-                  label={t('pool.createTitle')}
-                  divider
-                  onPress={() => {
-                    setName('');
-                    setStatus(null);
-                    setMode('pool');
-                  }}
-                  dimmed={busy}
-                />
-              </View>
-              {message ? <Text style={styles.status}>{message}</Text> : null}
-            </View>
-          ) : (
-            <>
-              <View style={styles.body}>
-                <View style={styles.field}>
-                  <Text style={styles.fieldLabel}>{t('pool.nameLabel')}</Text>
-                  <TextInput
-                    value={name}
-                    onChangeText={(value) => {
-                      setName(value);
-                      if (status) setStatus(null);
-                    }}
-                    placeholder={t('pool.namePlaceholder')}
-                    placeholderTextColor={colors.text3}
-                    style={[styles.input, focused && styles.inputFocused]}
-                    onFocus={() => setFocused(true)}
-                    onBlur={() => setFocused(false)}
-                    onSubmitEditing={handleCreatePool}
-                    returnKeyType="done"
-                    maxLength={40}
-                    autoFocus
-                    autoCorrect={false}
-                    selectionColor={colors.accent}
-                  />
+          {/* The header above stays outside the KeyboardAvoidingView, so it is
+              never covered or pushed off screen. Only the scroll area and the
+              footer below it give way to the keyboard (padding on iOS, height
+              on Android); both modes share this one scroll container. */}
+          <KeyboardAvoidingView
+            style={styles.keyboard}
+            behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+            keyboardVerticalOffset={keyboardOffset}
+          >
+            <ScrollView
+              ref={scrollRef}
+              style={styles.scroll}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              onScroll={handleScroll}
+              scrollEventThrottle={16}
+              showsVerticalScrollIndicator={false}
+            >
+              {mode === 'menu' ? (
+                <View style={[styles.body, { paddingBottom: insets.bottom + 22 }]}>
+                  <View style={styles.group}>
+                    <SheetRow
+                      icon="cellphone"
+                      label={t('pool.importFromAlbum')}
+                      onPress={() => {
+                        handleImport();
+                      }}
+                      dimmed={busy}
+                    />
+                    <SheetRow
+                      icon="folder"
+                      label={t('pool.createTitle')}
+                      divider
+                      onPress={() => {
+                        setName('');
+                        setStatus(null);
+                        setMode('pool');
+                      }}
+                      dimmed={busy}
+                    />
+                  </View>
+                  {message ? <Text style={styles.status}>{message}</Text> : null}
                 </View>
-                {message ? <Text style={styles.status}>{message}</Text> : null}
-              </View>
+              ) : (
+                <View style={styles.body}>
+                  <View style={styles.field}>
+                    <Text style={styles.fieldLabel}>{t('pool.nameLabel')}</Text>
+                    <TextInput
+                      ref={nameInputRef}
+                      value={name}
+                      onChangeText={(value) => {
+                        setName(value);
+                        if (status) setStatus(null);
+                      }}
+                      placeholder={t('pool.namePlaceholder')}
+                      placeholderTextColor={colors.text3}
+                      style={[styles.input, focused && styles.inputFocused]}
+                      onFocus={() => {
+                        setFocused(true);
+                        revealFocusedInput(nameInputRef.current);
+                      }}
+                      onBlur={() => setFocused(false)}
+                      onSubmitEditing={handleCreatePool}
+                      returnKeyType="done"
+                      maxLength={40}
+                      autoFocus
+                      autoCorrect={false}
+                      selectionColor={colors.accent}
+                    />
+                  </View>
+                  {message ? <Text style={styles.status}>{message}</Text> : null}
+                </View>
+              )}
+            </ScrollView>
 
+            {mode === 'pool' ? (
               <View style={[styles.foot, { paddingBottom: safeBottom + 8 }]}>
                 <Pressable
                   style={({ pressed }) => [
@@ -547,10 +661,10 @@ export function AddSheet({
                   <Text style={styles.btnText}>{t('pool.create')}</Text>
                 </Pressable>
               </View>
-            </>
-          )}
+            ) : null}
+          </KeyboardAvoidingView>
         </Animated.View>
-      </KeyboardAvoidingView>
+      </View>
     </Modal>
   );
 }
@@ -570,6 +684,7 @@ const styles = StyleSheet.create({
     backgroundColor: SHEET_BG,
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
+    overflow: 'hidden',
     shadowColor: '#000',
     shadowOpacity: 0.55,
     shadowRadius: 20,
@@ -590,6 +705,15 @@ const styles = StyleSheet.create({
     alignSelf: 'stretch',
     alignItems: 'center',
   },
+
+  /**
+   * The KeyboardAvoidingView below the header and the scroll view inside it:
+   * both may shrink, so the header stays put and only the body gives way to
+   * the keyboard. The footer (新建专辑's buttons) is a sibling of the scroll
+   * view, so it is lifted above the keyboard too.
+   */
+  keyboard: { flexShrink: 1 },
+  scroll: { flexShrink: 1 },
 
   head: {
     paddingTop: 14,

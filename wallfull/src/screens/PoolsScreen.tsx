@@ -282,6 +282,55 @@ function BrandMark() {
   );
 }
 
+/**
+ * The gear's press handler. Navigation fires on touch-down, never on release:
+ * the shell's VerticalPager claims a vertical drag in the capture phase, so a
+ * gear press whose finger moves a few pixels is terminated before `onPress`
+ * could run — the plate would spring back but Settings would stay closed.
+ * `onPressIn` is delivered before any capture claim and cannot be swallowed.
+ * The ref makes the `onPress` of the same physical tap (and an accessibility
+ * click, which has no press-in) a no-op, so each press opens Settings once.
+ */
+function SettingsButton({ onPress }: { onPress: () => void }) {
+  const t = useT();
+  /** This press already opened Settings on its press-in. */
+  const navigatedRef = useRef(false);
+
+  const handlePressIn = useCallback(() => {
+    navigatedRef.current = true;
+    onPress();
+  }, [onPress]);
+
+  const handlePress = useCallback(() => {
+    if (navigatedRef.current) return;
+    onPress();
+  }, [onPress]);
+
+  const handlePressOut = useCallback(() => {
+    // onPressOut fires before onPress on a normal release: drop the latch on
+    // the next tick so this release's onPress is ignored but the next touch
+    // (or a cancelled press, where no onPress arrives) starts clean.
+    setTimeout(() => {
+      navigatedRef.current = false;
+    }, 0);
+  }, []);
+
+  return (
+    <ScalePressable
+      style={styles.gear}
+      pressedScale={GEAR_PRESSED_SCALE}
+      hitSlop={GEAR_HIT_SLOP}
+      onPressIn={handlePressIn}
+      onPress={handlePress}
+      onPressOut={handlePressOut}
+      accessibilityRole="button"
+      accessibilityLabel={t('pools.settingsA11y')}
+    >
+      <Icon name="settings" size={24} color={colors.text} />
+    </ScalePressable>
+  );
+}
+
 /** brandTopbarHTML(): brand on the left → #/home, gear on the right → #/settings.
  *
  *  Both slots are handed to the shared <TopBar>; the brand keeps its 26×34
@@ -311,18 +360,7 @@ const PoolsTopbar = memo(function PoolsTopbarView({
           <BrandMark />
         </Pressable>
       }
-      right={
-        <ScalePressable
-          style={styles.gear}
-          pressedScale={GEAR_PRESSED_SCALE}
-          hitSlop={GEAR_HIT_SLOP}
-          onPress={onSettings}
-          accessibilityRole="button"
-          accessibilityLabel={t('pools.settingsA11y')}
-        >
-          <Icon name="settings" size={24} color={colors.text} />
-        </ScalePressable>
-      }
+      right={<SettingsButton onPress={onSettings} />}
     />
   );
 });

@@ -172,7 +172,10 @@
  * never a second buzz. A thumbnail tap calls
  * `tap()` before it applies the wallpaper, and both round buttons open with the
  * same `tap()` — the card's controls answer on the touch, the strip answers as
- * it moves.
+ * it moves. A tap that actually opens Preview (the centred slide) also fires
+ * `tap()` BEFORE the navigation call, so the opening is felt on the glass even
+ * while the preview screen is still mounting. A side-card tap only glides that
+ * card to the centre and stays in the carousel's `select()` vocabulary.
  *
  * Buttons: 下一张 applies the NEXT wallpaper in the library and glides the
  * strip to it; 随机 picks at random from the whole library (not the active
@@ -201,7 +204,7 @@ import {
 } from 'react-native';
 import Svg, { Rect } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useNavigation } from '@react-navigation/native';
+import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 import { Icon, type IconName } from '../components/Icon';
@@ -463,15 +466,59 @@ const GEAR_HIT_SLOP = 20;
  */
 const GEAR_PRESSED_SCALE = 0.94;
 
-/** The gear: the right slot of the shared TopBar. */
+/**
+ * The gear: the right slot of the shared TopBar.
+ *
+ * NAVIGATE ON TOUCH-DOWN. The gear used to navigate from `onPress`, i.e. on
+ * release, so the press plate sprang down and back up while the settings screen
+ * never appeared whenever the release was lost. The shell's VerticalPager
+ * claims a slightly-moving finger in the capture phase (14px of vertical
+ * travel), and a carousel fling still intercepting touches can do the same:
+ * Pressable is then terminated and `onPress` is never called, even though
+ * `onPressIn` already ran and gave the user the press feedback. `onPressIn` is
+ * delivered on touch-down, before any capture claim, so it is the one callback
+ * that cannot be swallowed. The destination is opened there, unconditionally.
+ *
+ * `navigatedRef` makes the `onPress` that follows a normal release (and an
+ * accessibility click, which has no press-in) a no-op for the same gesture:
+ * each physical press opens Settings exactly once. The latch is cleared after
+ * release so the next touch starts clean.
+ */
 function SettingsSlot({ onPress }: { onPress: () => void }) {
   const t = useT();
+  /** This press already opened Settings on its press-in. */
+  const navigatedRef = useRef(false);
+
+  const handlePressIn = useCallback(() => {
+    navigatedRef.current = true;
+    onPress();
+  }, [onPress]);
+
+  const handlePress = useCallback(() => {
+    // A normal tap already navigated on press-in; only an accessibility click
+    // (onPress with no press-in) navigates here.
+    if (navigatedRef.current) return;
+    onPress();
+  }, [onPress]);
+
+  const handlePressOut = useCallback(() => {
+    // Pressability fires onPressOut *before* onPress on a normal release, so
+    // the latch is dropped on the next tick: this release's onPress still sees
+    // it, the next touch (or a cancelled press, where no onPress arrives at
+    // all) starts clean.
+    setTimeout(() => {
+      navigatedRef.current = false;
+    }, 0);
+  }, []);
+
   return (
     <ScalePressable
       style={styles.gear}
       pressedScale={GEAR_PRESSED_SCALE}
       hitSlop={GEAR_HIT_SLOP}
-      onPress={onPress}
+      onPressIn={handlePressIn}
+      onPress={handlePress}
+      onPressOut={handlePressOut}
       accessibilityRole="button"
       accessibilityLabel={t('home.settingsA11y')}
       accessibilityHint={t('home.settingsHint')}
@@ -772,11 +819,25 @@ export default function HomeScreen({ isPagerDragging = false }: HomeScreenProps)
    */
   const lastSlideTapAtRef = useRef(0);
   /**
+   * Set from the moment a tap pushes Preview until this screen is focused
+   * again. The stack keeps Home mounted (and visible under the push
+   * transition), so the strip's two tap paths — or a fast second touch while
+   * the transition is still running — must not be able to push a second
+   * Preview on top. Cleared on focus, so the lock never outlives the visit.
+   */
+  const previewPendingRef = useRef(false);
+  /**
    * The touch the strip is currently classifying as a possible tap. A ref, not
    * state: a touch must never re-render the carousel, and the value only needs
    * to survive from touch-down to touch-up.
    */
   const tapRef = useRef({ x: 0, y: 0, index: 0, armed: false });
+
+  useFocusEffect(
+    useCallback(() => {
+      previewPendingRef.current = false;
+    }, [])
+  );
 
   const rootStyle = useMemo(
     () => ({
@@ -791,8 +852,14 @@ export default function HomeScreen({ isPagerDragging = false }: HomeScreenProps)
 
   /* ------------------------------------------------------------ navigation */
 
+  /**
+   * Opening the lightbox: a crisp tick on press, then navigate. The tick is
+   * fired here (not in the tile) so every entry point — the current-card
+   * strip and the preview tiles — feels identical.
+   */
   const openPreview = useCallback(
     (wallpaper: Wallpaper) => {
+      tap();
       navigation.navigate('Preview', { wallpaperId: wallpaper.id });
     },
     [navigation]
@@ -1186,7 +1253,9 @@ export default function HomeScreen({ isPagerDragging = false }: HomeScreenProps)
    * carousel considers current, not merely the nearest pixel during a fling.
    * The timestamp guard absorbs the second report of the same physical tap and
    * is stamped for both outcomes, so one physical tap can only ever produce one
-   * action (one glide or one preview).
+   * action (one glide or one preview). Opening also fires the shared `tap()`
+   * haptic BEFORE navigating, and `previewPendingRef` rejects any further push
+   * until Home is focused again — the transition must never stack two Previews.
    */
   const openSlide = useCallback(
     (index: number) => {
@@ -1208,6 +1277,12 @@ export default function HomeScreen({ isPagerDragging = false }: HomeScreenProps)
         scrollToVirtual(index);
         return;
       }
+      // One tap = one push. The guard is set before the haptic / navigation so
+      // a second report of the same tap (the strip-level fallback) cannot slip
+      // in while the native transition is in flight.
+      if (previewPendingRef.current) return;
+      previewPendingRef.current = true;
+      tap();
       openPreview(wallpaper);
     },
     [count, openPreview, scrollToVirtual, slides]

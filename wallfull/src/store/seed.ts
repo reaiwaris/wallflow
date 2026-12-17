@@ -9,8 +9,8 @@ import { DEMO_IMAGES } from './assets.generated';
  *
  * The eight photos are the curated library (wp01 … wp08), and the Chinese
  * source names are the wallpaper titles. One favourites album holds all of
- * them; two inactive demo rules (gyroscope parallax and unlock) point at the
- * whole set so the user can switch them on without picking images first.
+ * them; one inactive demo rule (gyroscope parallax) points at the whole set so
+ * the user can switch it on without picking images first.
  */
 
 /** Titles of the eight bundled photos, in wp01 … wp08 order. */
@@ -71,15 +71,6 @@ export function demoRules(wallpapers: Wallpaper[]): Rule[] {
       name: '陀螺仪壁纸',
       trigger: 'parallax',
       config: { target: 'both' },
-      screens: { lock: ids, home: ids },
-      order: { lock: 'sequence', home: 'sequence' },
-      active: false,
-    },
-    {
-      id: 'rule-unlock',
-      name: '每次解锁切换',
-      trigger: 'unlock',
-      config: {},
       screens: { lock: ids, home: ids },
       order: { lock: 'sequence', home: 'sequence' },
       active: false,

@@ -1680,9 +1680,13 @@ const SheetAction = memo(function SheetAction({
  *
  * `syncUrl` / `lastSyncAt` are typed settings; the credentials live beside them
  * in the same slice (written through `saveSyncConfig`) and the 立即上传 / 立即下载
- * buttons run src/services/sync.ts. A download replaces the library (and its
- * settings), so the service keeps the local server details; the last-sync row
- * re-reads `lastSyncAt` from the store after either direction.
+ * buttons run src/services/sync.ts. The URL may be a folder (the service appends
+ * `wallflow-backup.zip`) or a `.zip` file URL, and is normalised by the service.
+ * The 自动同步 switch is backed by the incremental watcher in sync.ts: it only
+ * uploads when the library signature changes; 立即上传 always uploads. A
+ * download replaces the library (and its settings), so the service keeps the
+ * local server details; the last-sync row re-reads `lastSyncAt` from the store
+ * after either direction.
  */
 const SyncBody = memo(function SyncBody() {
   const t = useT();
@@ -1832,6 +1836,13 @@ const SyncBody = memo(function SyncBody() {
         placeholder={t('settings.sync.passwordPlaceholder')}
         secureTextEntry
       />
+      <View style={styles.sheetNote}>
+        <Text style={styles.sheetNoteText}>
+          {language === 'zh'
+            ? '坚果云：服务器地址填 https://dav.jianguoyun.com/dav/ ，密码使用「应用密码」（不是登录密码）。只填目录也可以，备份会保存为 wallflow-backup.zip。'
+            : 'Jianguoyun: enter https://dav.jianguoyun.com/dav/ as the server URL and use an app password (应用密码), not your login password. A folder URL stores the backup as wallflow-backup.zip.'}
+        </Text>
+      </View>
       <SheetRow
         label={t('settings.sync.autoSync')}
         control={
@@ -1850,6 +1861,9 @@ const SyncBody = memo(function SyncBody() {
         control={<SheetValue>{lastSyncLabel}</SheetValue>}
       />
       <View style={styles.actionsBlock}>
+        <Text style={styles.actionNote}>
+          {status ?? t('settings.sync.idle')}
+        </Text>
         <View style={styles.actionsRow}>
           <SheetAction
             label={t('settings.sync.uploadNow')}
@@ -1865,9 +1879,6 @@ const SyncBody = memo(function SyncBody() {
             disabled={busy !== null}
           />
         </View>
-        <Text style={styles.actionNote}>
-          {status ?? t('settings.sync.idle')}
-        </Text>
       </View>
     </>
   );

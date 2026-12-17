@@ -40,15 +40,17 @@
  * Page transitions (the native stack has no custom interpolator) are a tiny
  * JS wrapper around each screen:
  *
- *   detail screens  fade     140ms
- *   modal screen    rise     180ms, translateY 12 → 0 while fading in
+ *   detail screens  fade     180ms + translateY 10 → 0
+ *   modal screen    rise     180ms + translateY 10 → 0
  *
  * Tab switching itself animates NO screen. The Home / Pools tabs do not
  * re-slide the whole route: `Tabs` renders the VerticalPager as the Home
  * route, and only the pager's own translateY moves between its two pages.
- * Switching to / from Rules is a plain cut — no TabSlide wrapper, no opacity
- * fade, no 24px rise — so a tab tap never animates content the user is still
- * reading.
+ * A Home ↔ Pools tap dispatches no navigation action at all while the pager
+ * is already on screen — the tab bar only glides the pager's track, so the
+ * shell never re-renders or replays a route transition. Switching to / from
+ * Rules is a plain cut — no TabSlide wrapper, no opacity fade, no 24px rise —
+ * so a tab tap never animates content the user is still reading.
  *
  * Home ↔ Pools is not a screen swap any more. `Tabs` renders the VerticalPager
  * as the Home route: both screens are mounted, stacked one screen apart, and a
@@ -289,12 +291,14 @@ const ICON_SIZE = 28;
 /** :active → transform: scale(0.92) on the tabs and the add button. */
 const PRESSED_SCALE = 0.92;
 
-/** Detail screens: a short cross-fade, not a full-screen slide. */
-const DETAIL_FADE_MS = 140;
-/** Modal screen (the preview lightbox): fade + a 12px rise. */
+/** Detail screens: a short 180ms cross-fade, not a full-screen slide. */
+const DETAIL_FADE_MS = 180;
+/** translateY a detail page starts from — it rises the last 10px as it fades. */
+const DETAIL_FADE_PX = 10;
+/** Modal screen (the preview lightbox): the same 180ms fade + 10px rise. */
 const MODAL_RISE_MS = 180;
 /** translateY the modal page starts from. */
-const MODAL_RISE_PX = 12;
+const MODAL_RISE_PX = 10;
 /** --ease-out, the curve the WebView uses for its list / sheet motion. */
 const TRANSITION_EASE = Easing.bezier(0.22, 1, 0.36, 1);
 
@@ -318,9 +322,14 @@ type PageComponent = React.ComponentType<{}>;
 
 /**
  * Mount animation for a stack screen. The navigator itself is configured with
- * `animation: 'none'`, so this is the whole transition: opacity 0 → 1 (and,
- * for the modal variant, translateY 12 → 0). Native driver only — no
- * reanimated, no worklets, nothing that can fail while the bridge boots.
+ * `animation: 'none'`, so this is the whole transition: opacity 0 → 1 paired
+ * with translateY 10 → 0, 180ms cubic-out. Native driver only — no reanimated,
+ * no worklets, nothing that can fail while the bridge boots.
+ *
+ * `isInteraction: false` keeps the transition out of InteractionManager's
+ * queue: touches, list rendering and the pager's own glide stay live while a
+ * page fades in, instead of the opening animation asking the app to wait for
+ * it.
  */
 function PageTransition({
   variant,
@@ -337,6 +346,7 @@ function PageTransition({
       duration: variant === 'rise' ? MODAL_RISE_MS : DETAIL_FADE_MS,
       easing: TRANSITION_EASE,
       useNativeDriver: true,
+      isInteraction: false,
     });
     entering.start();
     return () => entering.stop();
@@ -352,7 +362,10 @@ function PageTransition({
             {
               translateY: progress.interpolate({
                 inputRange: [0, 1],
-                outputRange: [variant === 'rise' ? MODAL_RISE_PX : 0, 0],
+                outputRange: [
+                  variant === 'rise' ? MODAL_RISE_PX : DETAIL_FADE_PX,
+                  0,
+                ],
               }),
             },
           ],
@@ -380,7 +393,7 @@ function withPageTransition(Screen: PageComponent, variant: TransitionVariant): 
   return Page;
 }
 
-/* Detail screens: the 140ms fade. */
+/* Detail screens: the 180ms fade + 10px rise. */
 const PoolPage = withPageTransition(PoolScreen, 'fade');
 const AllPhotosPage = withPageTransition(AllPhotosScreen, 'fade');
 const RulePage = withPageTransition(RuleScreen, 'fade');
@@ -391,7 +404,7 @@ const ParallaxPreviewPage = withPageTransition(ParallaxPreviewScreen, 'rise');
 const PermissionsPage = withPageTransition(PermissionsScreen, 'fade');
 const DiagnosticsPage = withPageTransition(DiagnosticsScreen, 'fade');
 const LegalPage = withPageTransition(LegalScreen, 'fade');
-/* The immersive preview is the lightbox screen: 180ms fade + 12px rise. */
+/* The immersive preview is the lightbox screen: 180ms fade + 10px rise. */
 const PreviewPage = withPageTransition(PreviewScreen, 'rise');
 
 /* ---------------------------------------------------------------- tab bar */
@@ -528,7 +541,14 @@ function TabBar({ activeTab, onSelect, onAdd, barRef, plusRef }: TabBarProps) {
  */
 const renderNoTabBar = () => null;
 
-function Tabs() {
+/**
+ * Memoised with no props: the shell re-renders for its own state on every
+ * pager-page commit (the tab bar highlight reads `usePagerPage`), but that
+ * must not reach the mounted screens. Isolating the tabs subtree keeps a
+ * Home ↔ Pools glide to the pager's own translateY — no screen re-renders
+ * while the track moves.
+ */
+const Tabs = React.memo(function Tabs() {
   /**
    * True while the pager holds the pages' scrollers. It changes twice per
    * gesture (hold / release), so the pages re-render twice, not per frame.
@@ -563,7 +583,7 @@ function Tabs() {
       <Tab.Screen name="Rules" component={RulesScreen} />
     </Tab.Navigator>
   );
-}
+});
 
 /* ------------------------------------------------- first run + coach marks */
 
@@ -702,19 +722,29 @@ function Shell({ firstRun }: ShellProps) {
    * route, because there is none: a screen change (or a remount of the Home
    * route) would re-seat the pager on the target page and cut the motion the
    * haptic belongs to. The Home route is brought forward first only when the
-   * tap arrives from Rules, so the glide plays on a visible pager instead of
-   * behind the Rules tab; when Home is already the current tab that navigate is
-   * a no-op.
+   * tap arrives from Rules (or another route), so the glide plays on a visible
+   * pager instead of behind the Rules tab.
+   *
+   * A Home ↔ Pools tap while the pager is already on screen dispatches NO
+   * navigation action at all: only `goToPagerPage` writes the pager's
+   * translateY. Navigating to the route that is already focused would re-render
+   * the whole tab tree for a state change that does not exist, which is the
+   * "tabs jump animates everything" feeling the bar must never have.
    *
    * Rules stays a real tab route and switches with a plain cut: no screen
    * wrapper replays a slide or fade on the whole route.
    */
   const selectTab = useCallback((name: TabName) => {
     if (!navigationRef.isReady()) return;
+    // Deepest focused route: 'Home' / 'Rules' inside the tabs, or a detail
+    // route when one is on top. 'Tabs' only before the nested state exists.
+    const current = navigationRef.getCurrentRoute()?.name;
 
     if (name === 'Rules') {
       setActiveRoute('Rules');
-      navigationRef.navigate('Tabs', { screen: 'Rules' });
+      if (current !== 'Rules') {
+        navigationRef.navigate('Tabs', { screen: 'Rules' });
+      }
       return;
     }
 
@@ -722,7 +752,11 @@ function Shell({ firstRun }: ShellProps) {
     const page: PagerPage = name === 'Pools' ? 1 : 0;
 
     setActiveRoute('Home');
-    navigationRef.navigate('Tabs', { screen: 'Home' });
+    // Both pages live in the Home route. When it is already focused, the tap
+    // moves only the pager's track; the screen never re-enters / re-renders.
+    if (current !== 'Home') {
+      navigationRef.navigate('Tabs', { screen: 'Home' });
+    }
     goToPagerPage(page);
   }, []);
 
@@ -741,11 +775,16 @@ function Shell({ firstRun }: ShellProps) {
     [createPool]
   );
 
-  /** Web import lands on #/library; here the library showcase is pager page 0. */
+  /**
+   * Web import lands on #/library; here the library showcase is pager page 0.
+   * The Home route is already focused on every import entry point, so the
+   * navigation is skipped there and only the pager's track moves.
+   */
   const handleImported = useCallback(() => {
-    if (navigationRef.isReady()) {
-      goToPagerPage(0);
-      setActiveRoute('Home');
+    if (!navigationRef.isReady()) return;
+    goToPagerPage(0);
+    setActiveRoute('Home');
+    if (navigationRef.getCurrentRoute()?.name !== 'Home') {
       navigationRef.navigate('Tabs', { screen: 'Home' });
     }
   }, []);
@@ -934,8 +973,8 @@ function Shell({ firstRun }: ShellProps) {
           screenOptions={{
             headerShown: false,
             contentStyle: { backgroundColor: colors.bg },
-            // The JS wrapper above owns the enter motion (140ms fade for
-            // detail screens, 180ms fade + 12px rise for the preview modal).
+            // The JS wrapper above owns the enter motion: 180ms fade + 10px
+            // rise for detail screens and for the preview modal.
             animation: 'none',
           }}
         >
@@ -963,7 +1002,7 @@ function Shell({ firstRun }: ShellProps) {
             name="Preview"
             component={PreviewPage}
             // Lightbox: keep the underlying screen visible while Preview fades
-            // in from 12px below.
+            // in from 10px below.
             options={{ presentation: 'transparentModal' }}
           />
           <Stack.Screen name="Rule" component={RulePage} />

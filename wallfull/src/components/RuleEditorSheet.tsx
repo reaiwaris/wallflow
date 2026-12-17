@@ -1636,17 +1636,6 @@ export function RuleEditorSheet({
                       >
                         {t(item.labelKey)}
                       </Text>
-                      {item.type === 'parallax' ? (
-                        <Text
-                          style={[
-                            styles.triggerState,
-                            on && styles.triggerLabelOn,
-                          ]}
-                          numberOfLines={1}
-                        >
-                          {t(parallaxStateKey)}
-                        </Text>
-                      ) : null}
                     </Pressable>
                   );
                 })}
@@ -1933,13 +1922,6 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   triggerLabelOn: { color: colors.accent },
-  triggerState: {
-    color: colors.text3,
-    fontSize: 9,
-    lineHeight: 11,
-    fontWeight: '600',
-    textAlign: 'center',
-  },
 
   /* .day-row ------------------------------------------------------------- */
   dayRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },

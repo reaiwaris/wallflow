@@ -54,6 +54,13 @@
    The framing the user dialled in is remembered per wallpaper in
    AsyncStorage under `wallflow:pos:<id>` (preview.js used IndexedDB).
 
+   Opening: the photo enters on a 220ms native-driver animation, opacity
+   0 → 1 and scale .94 → 1, so a tap on a Home tile feels like the picture
+   grows out of it — no shared-element library. A back action (button,
+   hardware back or edge swipe) is held by `beforeRemove` for 160ms while the
+   photo shrinks and the whole preview (black root included) fades out to the
+   screen underneath, and is then dispatched.
+
    Applying: the untouched file and the framing saved under
    `wallflow:pos:<id>` are handed to src/native/wallpaper.ts, whose Kotlin
    module centre-covers, scales about the centre and shifts by that offset, so
@@ -297,6 +304,19 @@ const SPRING_EASE = Easing.bezier(0.34, 1.32, 0.64, 1);
 /** preview.js: the favourite pop is 1 → 1.18 → 1 in 220ms. */
 const HEART_POP_MS = 220;
 const HEART_POP_SCALE = 1.18;
+
+/**
+ * The lightbox entrance / exit. Opening is a mount animation on the photo
+ * itself (no shared-element library): opacity 0 → 1 and scale .94 → 1 over
+ * 220ms on the native driver, so the preview grows out of the tile the finger
+ * just left. A back navigation reverses the photo's scale and fades the whole
+ * preview out before the stack pops, which keeps the screen from snapping to
+ * black.
+ */
+const ENTER_MS = 220;
+const ENTER_SCALE = 0.94;
+const EXIT_MS = 160;
+const EXIT_EASE = Easing.in(Easing.cubic);
 
 /** preview.js pinch: the framing stays between 1× and 4×. */
 const MIN_ZOOM = 1;
@@ -857,6 +877,14 @@ export default function PreviewScreen() {
   const zoomScale = useRef(new Animated.Value(MIN_ZOOM)).current;
   const zoomOffsetX = useRef(new Animated.Value(0)).current;
   const zoomOffsetY = useRef(new Animated.Value(0)).current;
+  /** 0 → 1 drives the photo's entrance (and 1 → 0 the fade-out before pop). */
+  const enter = useRef(new Animated.Value(0)).current;
+  /** 1 → 0 fades the WHOLE preview (black root included) back to the screen below. */
+  const exitFade = useRef(new Animated.Value(1)).current;
+  /** Wallpaper id the entrance already ran for, so re-renders never replay it. */
+  const enterForRef = useRef<string | null>(null);
+  /** Set once a back action has been intercepted, so the pop is never looped. */
+  const leavingRef = useRef(false);
 
   /* ------------------------------------------------- shell chrome handoff */
 
@@ -873,6 +901,60 @@ export default function PreviewScreen() {
       };
     }, [])
   );
+
+  /* ------------------------------------------------------ lightbox transition */
+
+  /**
+   * Play the entrance once, as soon as the record exists. The id guard makes
+   * follow-up renders (a favourite toggle, a probe answering, a live probe
+   * patching the record) leave the photo alone; a true route change to another
+   * wallpaper still gets its own entrance.
+   */
+  useEffect(() => {
+    if (!item || enterForRef.current === item.id) return;
+    enterForRef.current = item.id;
+    enter.setValue(0);
+    Animated.timing(enter, {
+      toValue: 1,
+      duration: ENTER_MS,
+      easing: EASE_OUT,
+      useNativeDriver: true,
+    }).start();
+  }, [enter, item]);
+
+  /**
+   * Every pop goes through `beforeRemove` — the back button, Android's hardware
+   * back and the iOS edge swipe alike. The removal is held for the 160ms
+   * reverse of the entrance and then dispatched: the photo shrinks and fades
+   * while `exitFade` takes the whole preview (the opaque black root included)
+   * down to the screen underneath, so the pop never snaps from a black frame.
+   * `leavingRef` lets the dispatched action through without being intercepted
+   * again.
+   */
+  useEffect(() => {
+    const unsubscribe = navigation.addListener('beforeRemove', (event) => {
+      if (leavingRef.current) return;
+      leavingRef.current = true;
+      event.preventDefault();
+      Animated.parallel([
+        Animated.timing(enter, {
+          toValue: 0,
+          duration: EXIT_MS,
+          easing: EXIT_EASE,
+          useNativeDriver: true,
+        }),
+        Animated.timing(exitFade, {
+          toValue: 0,
+          duration: EXIT_MS,
+          easing: EXIT_EASE,
+          useNativeDriver: true,
+        }),
+      ]).start(({ finished }) => {
+        if (finished) navigation.dispatch(event.data.action);
+      });
+    });
+    return unsubscribe;
+  }, [enter, exitFade, navigation]);
 
   /* --------------------------------------------------------- idle chrome */
 
@@ -2100,11 +2182,15 @@ export default function PreviewScreen() {
       zoomScale.stopAnimation();
       zoomOffsetX.stopAnimation();
       zoomOffsetY.stopAnimation();
+      enter.stopAnimation();
+      exitFade.stopAnimation();
     },
     [
       applyPulse,
       backdropFade,
       bubbleIn,
+      enter,
+      exitFade,
       flash,
       heartPop,
       idle,
@@ -2165,6 +2251,28 @@ export default function PreviewScreen() {
       ],
     }),
     [zoomOffsetX, zoomOffsetY, zoomScale]
+  );
+
+  /**
+   * The lightbox entrance, layered on top of the pinch framing: the photo (and
+   * a running clip, which shares its rect) starts at .94 and transparent, and
+   * grows / fades into the untouched 1× framing. Only opacity and transform,
+   * both native driven. The controls above the frame are already in place, so
+   * the preview grows around them rather than popping in as a whole.
+   */
+  const enterStyle = useMemo(
+    () => ({
+      opacity: enter,
+      transform: [
+        {
+          scale: enter.interpolate({
+            inputRange: [0, 1],
+            outputRange: [ENTER_SCALE, 1],
+          }),
+        },
+      ],
+    }),
+    [enter]
   );
 
   const backdropStyle = useMemo(() => ({ opacity: backdropFade }), [backdropFade]);
@@ -2277,7 +2385,7 @@ export default function PreviewScreen() {
   const safeBottom = Math.max(insets.bottom, SAFE_BOTTOM_MIN);
 
   return (
-    <View style={styles.root}>
+    <Animated.View style={[styles.root, { opacity: exitFade }]}>
       {/* preview.js paints its status bar from --pv-ink; the real one follows
           the same measurement so the clock stays readable on bright photos */}
       <StatusBar barStyle={inkLight ? 'dark-content' : 'light-content'} />
@@ -2317,9 +2425,10 @@ export default function PreviewScreen() {
         frame only clips the overflow. `resizeMethod="scale"` draws that box
         from the decoded bitmap with Android's hardware scaler (the higher
         quality path, no pre-decode re-encode of the file) and
-        `fadeDuration={0}` means the photo is opaque from its first frame: no
-        fade-in, no opacity, no tint, no scrim over it. The pinch can still zoom
-        in (up to 4×) and pan, and a double tap returns to 1×.
+        `fadeDuration={0}` says the decoder must not cross-fade the image in:
+        the only fade the photo has is the explicit 220ms lightbox entrance
+        (`enterStyle`). No tint, no scrim. The pinch can still zoom in (up to
+        4×) and pan, and a double tap returns to 1×.
       */}
       <View
         ref={frameRef}
@@ -2330,7 +2439,7 @@ export default function PreviewScreen() {
       >
         <Animated.Image
           source={{ uri: item.uri }}
-          style={[styles.image, photoBox, zoomStyle]}
+          style={[styles.image, photoBox, zoomStyle, enterStyle]}
           resizeMode="cover"
           resizeMethod="scale"
           fadeDuration={0}
@@ -2352,7 +2461,7 @@ export default function PreviewScreen() {
           poster until the first frame is decoded.
         */}
         {livePlaying && liveVideoUri && LiveVideoView ? (
-          <Animated.View style={[styles.image, photoBox, zoomStyle]}>
+          <Animated.View style={[styles.image, photoBox, zoomStyle, enterStyle]}>
             <LiveVideoView
               style={styles.liveVideo}
               source={liveVideoUri}
@@ -2680,7 +2789,7 @@ export default function PreviewScreen() {
           </View>
         </ScrollView>
       </SheetFrame>
-    </View>
+    </Animated.View>
   );
 }
 

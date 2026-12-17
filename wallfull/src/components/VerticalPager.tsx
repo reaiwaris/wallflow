@@ -353,6 +353,10 @@ export function VerticalPager({
         duration: SETTLE_MS,
         easing: SETTLE_EASE,
         useNativeDriver: true,
+        // The glide must never queue InteractionManager work: the touching
+        // finger, both pages' lists and the shell's tab bar stay interactive
+        // for the whole 220ms slide.
+        isInteraction: false,
       }).start();
     },
     [translateY]
@@ -380,6 +384,7 @@ export function VerticalPager({
       duration: SETTLE_MS,
       easing: SETTLE_EASE,
       useNativeDriver: true,
+      isInteraction: false,
     }).start();
   }, [translateY]);
 

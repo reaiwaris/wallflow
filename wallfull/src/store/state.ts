@@ -30,11 +30,13 @@ import { demoPoolItems, demoPools, demoRules, seedWallpapers } from './seed';
  * matching `licence`, so the placeholder activation of earlier builds cannot
  * survive as a real licence. v5 widened `settings.language` from 'zh' | 'en' to
  * 'system' | 'zh' | 'en' (default 'system') and normalises any value written by
- * an earlier build. The storage *key* deliberately stays `wallflow-state-v2`:
- * renaming it would orphan every existing install instead of letting `migrate`
- * add the new field.
+ * an earlier build. v6 drops leftover `unlock` rules: the seeded unlock rule is
+ * gone and older installs must not keep showing it, so `migrate` filters those
+ * persisted entries away. The storage *key* deliberately stays
+ * `wallflow-state-v2`: renaming it would orphan every existing install instead
+ * of letting `migrate` add the new field.
  */
-const STORAGE_VERSION = 5;
+const STORAGE_VERSION = 6;
 
 /** Cursor key used by `rotate()` when no album is given: the whole library. */
 const LIBRARY_CURSOR = '__library__';
@@ -669,7 +671,8 @@ export const useStore = create<State & Actions>()(
       // fire history survive the shape change. v4 also normalises the licence:
       // `licence` is the source of truth, so a `pro` tier with no activation
       // record (the placeholder activation of the earlier build) drops to free
-      // instead of unlocking Pro without a code.
+      // instead of unlocking Pro without a code. v6 removes persisted `unlock`
+      // rules, which the seed no longer ships.
       migrate: (persistedState, _version) => {
         const previous = (persistedState ?? {}) as Partial<State>;
         const settings: Settings = {
@@ -682,6 +685,9 @@ export const useStore = create<State & Actions>()(
             : null;
         return {
           ...previous,
+          rules: Array.isArray(previous.rules)
+            ? previous.rules.filter((rule) => rule?.trigger !== 'unlock')
+            : previous.rules,
           settings: {
             ...settings,
             language: normalizeLanguagePreference(settings.language),
