@@ -150,15 +150,16 @@ function handleNativeApplied(event: WallpaperAppliedEvent): void {
 
   // A still wallpaper actually reached the surface. The 光栅 live wallpaper is
   // no longer what is playing, so the parallax rule must not stay active and be
-  // re-pushed over the new image. Do this before the id lookup so an apply of
-  // an image this store no longer knows still ends the parallax rule.
+  // re-pushed over the new image. Do this first so an apply of an image this
+  // store no longer knows still ends the parallax rule.
   state.deactivateParallaxRules();
 
-  // A write can arrive for an image this store has not hydrated (or has
-  // deleted): never point the card at an id that would render nothing.
-  const wallpaper = state.wallpapers.find((entry) => entry.id === event.imageId);
-  if (!wallpaper) return;
-
+  // The store must mirror what the native side REALLY wrote, not only entries
+  // the library can render: the source of truth is the event's imageId and
+  // target. Updating it unconditionally also covers the cold-start race where
+  // the event lands before the library has hydrated (the id then resolves to
+  // the real wallpaper as soon as it does), instead of silently keeping the
+  // old pair.
   state.setCurrent(event.imageId, event.target);
 
   // Keep the JS rotation in step with the write the native runner already
@@ -170,12 +171,17 @@ function handleNativeApplied(event: WallpaperAppliedEvent): void {
     if (event.target !== 'lock') noteApplied(rule, 'home', event.imageId);
   }
 
+  // The log line is cosmetic: an image the library no longer holds (or has not
+  // hydrated yet) still gets its event recorded, by id, instead of being lost.
+  const wallpaper = state.wallpapers.find((entry) => entry.id === event.imageId);
   const ruleName = rule?.name?.trim();
   const screenLabel =
     event.target === 'lock' ? '锁屏' : event.target === 'home' ? '主屏' : '锁屏和主屏';
   record({
     kind: 'rule',
-    text: `${ruleName || event.ruleId || '后台规则'}：已切换${screenLabel}壁纸（${wallpaper.title}）`,
+    text: `${ruleName || event.ruleId || '后台规则'}：已切换${screenLabel}壁纸（${
+      wallpaper?.title ?? event.imageId
+    }）`,
     at: event.at,
   });
 

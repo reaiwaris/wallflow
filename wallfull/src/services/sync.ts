@@ -3,23 +3,27 @@
  *
  * The whole backup is ONE archive (`wallflow-backup.zip`): `backup.json` plus
  * every referenced image and Live clip under `media/`. The URL the user types
- * may be either the archive itself (anything ending in `.zip`) or the folder
- * that should hold it. A folder URL gets `/wallflow-backup.zip` appended; a URL
- * without a scheme gets `https://` prepended and trailing slashes are dropped.
- * That makes the value users actually type on 坚果云
+ * may be either the archive itself (anything ending in `.zip`) or the server
+ * folder that should hold it. A folder URL gets `/wallflow/wallflow-backup.zip`
+ * appended; the `wallflow` subfolder is created by the app with `MKCOL`, so the
+ * user only has to enter the server root. A URL without a scheme gets
+ * `https://` prepended, `http://` is upgraded to `https://`, and trailing
+ * slashes are dropped. That makes the value users actually type on 坚果云
  * (`https://dav.jianguoyun.com/dav/`) work without editing it to a file URL.
+ * A full `.zip` URL is used exactly as given (no MKCOL, no folder appended).
  * Authentication is HTTP Basic with the configured user + password (for
  * 坚果云 the password is the 「应用密码」, never the login password).
  *
- *   upload    probe the destination folder with a Depth: 0 `PROPFIND`, build
- *             the archive with `buildBackupZipBase64()` and `PUT` the bytes
- *             (`application/zip`) to the archive URL. The PROPFIND separates
- *             bad credentials (401), a wrong path (404) and a forbidden
- *             destination (403); 405/501 mean the server has no PROPFIND and
- *             the upload simply continues.
+ *   upload    ensure `<base>/wallflow` exists with `MKCOL` (201/405/409/200
+ *             all mean the folder is ready; 401/403 are reported as bad
+ *             credentials / forbidden), build the archive with
+ *             `buildBackupZipBase64()` and `PUT` the bytes
+ *             (`application/zip`) to the archive URL.
  *   download  `GET` the archive, hand the bytes to `importBackupArchiveBase64()`
  *             (native extracts media into app storage, uris are rewritten),
- *             then replace the library with `restoreBackup()`
+ *             then replace the library with `restoreBackup()`. A 404 means the
+ *             folder or archive has not been created yet, reported as
+ *             还没有上传过备份 rather than a raw 404.
  *
  * Both directions use `fetch` exactly as requested; React Native's fetch can
  * carry a `Uint8Array` body and return an `arrayBuffer()`, which this module
@@ -142,7 +146,10 @@ function mergeConfig(
   };
 }
 
-/** The name a folder URL gets the archive written under. */
+/** The app-owned folder (under the typed server root) that holds the archive. */
+const SYNC_FOLDER_NAME = 'wallflow';
+
+/** The archive's file name inside `SYNC_FOLDER_NAME`. */
 const SYNC_ARCHIVE_NAME = 'wallflow-backup.zip';
 
 /**
@@ -150,12 +157,17 @@ const SYNC_ARCHIVE_NAME = 'wallflow-backup.zip';
  *   `dav.jianguoyun.com/dav/` → `https://dav.jianguoyun.com/dav`
  *
  * Leading/trailing whitespace and trailing slashes are dropped; a missing
- * scheme becomes `https://` (not http, since credentials cross the wire).
+ * scheme becomes `https://` and an explicit `http://` is upgraded to
+ * `https://`, since credentials cross the wire.
  */
 export function normalizeSyncUrl(raw: string): string {
   let value = raw.trim();
   if (!value) return '';
-  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) value = `https://${value}`;
+  if (/^http:\/\//i.test(value)) {
+    value = `https://${value.slice('http://'.length)}`;
+  } else if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(value)) {
+    value = `https://${value}`;
+  }
   return value.replace(/\/+$/, '');
 }
 
@@ -164,27 +176,44 @@ function isZipUrl(value: string): boolean {
   return /\.zip(?:[?#].*)?$/i.test(value);
 }
 
-/** The URL the archive is PUT to / GET from. */
-export function resolveSyncArchiveUrl(raw: string): string {
+/**
+ * The folder the app creates with MKCOL for a folder-style server URL:
+ *   `https://dav.jianguoyun.com/dav/` → `https://dav.jianguoyun.com/dav/wallflow`
+ *
+ * Returns '' for a full `.zip` URL: the user already named the archive, so
+ * nothing is created on their behalf.
+ */
+export function resolveSyncFolderUrl(raw: string): string {
   const base = normalizeSyncUrl(raw);
-  if (!base) return '';
-  return isZipUrl(base) ? base : `${base}/${SYNC_ARCHIVE_NAME}`;
+  if (!base || isZipUrl(base)) return '';
+  return `${base}/${SYNC_FOLDER_NAME}`;
 }
 
 /**
- * The folder used for the PROPFIND probe. A file URL is narrowed to its parent
- * folder; directories keep a trailing slash so servers do not answer the probe
- * with a redirect to the canonical folder URL.
+ * The URL the archive is PUT to / GET from. A folder URL resolves to
+ * `<base>/wallflow/wallflow-backup.zip`; a `.zip` URL is used as-is.
+ */
+export function resolveSyncArchiveUrl(raw: string): string {
+  const base = normalizeSyncUrl(raw);
+  if (!base) return '';
+  return isZipUrl(base)
+    ? base
+    : `${base}/${SYNC_FOLDER_NAME}/${SYNC_ARCHIVE_NAME}`;
+}
+
+/**
+ * The folder that holds the archive, with a trailing slash. A file URL is
+ * narrowed to its parent folder; directories keep the slash so servers resolve
+ * them canonically. Kept as a public helper for callers that only need the
+ * containing folder.
  */
 export function resolveSyncDirectoryUrl(raw: string): string {
   const base = normalizeSyncUrl(raw);
   if (!base) return '';
-  let directory = base;
-  if (isZipUrl(base)) {
-    const slash = base.lastIndexOf('/');
-    const schemeEnd = base.indexOf('://') + 3;
-    directory = slash >= schemeEnd ? base.slice(0, slash) : base;
-  }
+  if (!isZipUrl(base)) return `${base}/${SYNC_FOLDER_NAME}/`;
+  const slash = base.lastIndexOf('/');
+  const schemeEnd = base.indexOf('://') + 3;
+  const directory = slash >= schemeEnd ? base.slice(0, slash) : base;
   return directory.endsWith('/') ? directory : `${directory}/`;
 }
 
@@ -235,7 +264,7 @@ function assertConfig(config: SyncConfig): void {
 
 /**
  * The sync errors need wording the shared dictionaries do not carry yet
- * (they are specific to WebDAV's PROPFIND diagnosis). Keep the Chinese copy
+ * (they are specific to WebDAV's MKCOL / file diagnosis). Keep the Chinese copy
  * here, beside the status mapping, and mirror it for the English UI.
  */
 function syncPick(zh: string, en: string): string {
@@ -278,37 +307,38 @@ function webdavStatusError(status: number): SyncError {
   );
 }
 
-/** The minimal Depth: 0 PROPFIND body: servers only need to prove they exist. */
-const PROPFIND_BODY =
-  '<?xml version="1.0" encoding="utf-8"?>' +
-  '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>';
-
 /**
- * Ask the destination folder for itself (Depth: 0) before the PUT. This turns
- * a generic 404 on the archive into a precise diagnosis: 401 bad credentials,
- * 403 forbidden, 404 wrong folder. 405 / 501 mean PROPFIND is not implemented,
- * which is fine — the upload continues. A network failure here is reported as
- * a network error, not as an HTTP failure.
+ * Make sure the app-owned `<base>/wallflow` folder exists before the PUT.
+ *
+ * `MKCOL` is the WebDAV way to create a collection; the app owns this folder,
+ * so the user only has to enter the server root. The folder being created
+ * (201), already existing (405 Method Not Allowed, or 409 Conflict on some
+ * servers) and 200 all mean it is ready to receive the archive. 401 and 403
+ * are diagnosed as bad credentials / forbidden; any other status falls back to
+ * the generic WebDAV mapping. A full `.zip` URL needs no folder, so this is a
+ * no-op for it.
  */
-async function probeSyncDirectory(config: SyncConfig): Promise<void> {
-  const directoryUrl = resolveSyncDirectoryUrl(config.url);
+async function ensureSyncFolder(config: SyncConfig): Promise<void> {
+  const folderUrl = resolveSyncFolderUrl(config.url);
+  if (!folderUrl) return;
   let response: Response;
   try {
-    response = await fetch(directoryUrl, {
-      method: 'PROPFIND',
-      headers: {
-        Authorization: authHeader(config),
-        Depth: '0',
-        'Content-Type': 'application/xml; charset=utf-8',
-      },
-      body: PROPFIND_BODY,
+    response = await fetch(folderUrl, {
+      method: 'MKCOL',
+      headers: { Authorization: authHeader(config) },
     });
   } catch {
     throw new SyncError('E_SYNC_NETWORK', syncText('settings.sync.errors.network'));
   }
   const status = response.status;
-  if (status === 405 || status === 501) return;
-  if (status >= 200 && status < 300) return;
+  if (
+    status === 200 ||
+    status === 201 ||
+    status === 405 ||
+    status === 409
+  ) {
+    return;
+  }
   throw webdavStatusError(status);
 }
 
@@ -359,8 +389,8 @@ export async function uploadBackup(
   assertConfig(config);
   saveSyncConfig(config);
 
-  // Diagnose the destination before spending time building the archive.
-  await probeSyncDirectory(config);
+  // Create the app-owned folder before spending time building the archive.
+  await ensureSyncFolder(config);
 
   // Stamp the data this upload is about to carry. It is written only after a
   // successful PUT, so a failed upload leaves the previous signature in place
@@ -438,11 +468,13 @@ export async function downloadBackup(
   }
   if (!response.ok) {
     if (response.status === 404) {
+      // Either the `wallflow` folder or the archive itself is missing: both
+      // mean nothing has been uploaded yet, which is not a raw 404 for the UI.
       throw new SyncError(
         'E_SYNC_PATH',
         syncPick(
-          '云端还没有备份文件（404）：请先上传一次，或检查服务器地址。',
-          'No backup file on the server yet (404): upload once first or check the server URL.',
+          '还没有上传过备份',
+          'No backup has been uploaded yet',
         ),
       );
     }

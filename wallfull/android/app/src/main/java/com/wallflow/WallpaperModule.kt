@@ -1445,6 +1445,30 @@ class WallpaperModule(private val context: ReactApplicationContext) :
      * stored (0 clears the selection); rejects only when the preference write
      * fails.
      */
+    /**
+     * Persists the preview framing for one wallpaper so the gyroscope wallpaper
+     * layers keep the same composition. Values are dp offsets and a scale about
+     * the centre, exactly what the preview stores in AsyncStorage.
+     */
+    @ReactMethod
+    fun saveWallpaperFraming(id: String, scale: Double, x: Double, y: Double, promise: Promise) {
+        guardedReactMethod("saveWallpaperFraming", promise) {
+            try {
+                ParallaxWallpaperService.saveFraming(
+                    context,
+                    id.trim(),
+                    scale.toFloat(),
+                    x.toFloat(),
+                    y.toFloat()
+                )
+                promise.resolve(true)
+            } catch (error: Throwable) {
+                Log.w(TAG, "could not save the framing", error)
+                promise.resolve(false)
+            }
+        }
+    }
+
     @ReactMethod
     fun saveParallaxSelection(idsJson: String, promise: Promise) {
         guardedReactMethod("saveParallaxSelection", promise) {

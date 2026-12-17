@@ -179,9 +179,17 @@
  *
  * Buttons: 下一张 applies the NEXT wallpaper in the library and glides the
  * strip to it; 随机 picks at random from the whole library (not the active
- * album), applies it, then glides the strip to it. Both write
- * `setCurrent(id, 'both')` and push the file through the native bridge. The
- * three thumbnails are shortcuts too: tapping any one applies that thumbnail's
+ * album), applies it, then glides the strip to it. Both update the store
+ * FIRST (`setCurrent(id, 'both')`) and only then start the native write, which
+ * is never awaited, so the card answers on the touch and a slow / failing
+ * bridge can never make a button look dead. Both act on PRESS-IN, not on
+ * release: the VerticalPager claims a slightly-moving vertical drag in the
+ * capture phase and a still-intercepting strip can terminate a press before
+ * `onPress` runs, so `onPressIn` (delivered before either can claim the touch)
+ * is the callback that actually fires. A per-press latch makes the follow-up
+ * `onPress` of the same release (and an accessibility click, which has no
+ * press-in) a no-op, so one tap still applies exactly once. The three
+ * thumbnails are shortcuts too: tapping any one applies that thumbnail's
  * wallpaper to BOTH screens. Every write goes through
  * `applyWithSavedFraming()`, so it reproduces the framing the preview saved
  * rather than centre-covering the photo again.
@@ -657,6 +665,68 @@ type CurrentCardProps = {
 };
 
 /**
+ * One of the current card's two round buttons.
+ *
+ * The action runs on PRESS-IN: the shell's VerticalPager captures a slightly
+ * moving vertical drag above this screen and a still-gliding strip can
+ * terminate a Pressable before its `onPress`, so a release-only handler could
+ * silently swallow a tap. `onPressIn` is delivered on touch-down, before any
+ * capture claim, so the wallpaper changes for every real tap. `firedRef`
+ * absorbs the release's `onPress` (and leaves the fallback for an accessibility
+ * click, which has no press-in) so one press still applies exactly once. The
+ * latch is cleared on the next tick after release, so a cancelled press does
+ * not keep the button armed.
+ */
+function CardActionButton({
+  onPress,
+  label,
+  icon,
+}: {
+  onPress: () => void;
+  label: string;
+  icon: IconName;
+}) {
+  /** This press already ran the action on its press-in. */
+  const firedRef = useRef(false);
+
+  const handlePressIn = useCallback(() => {
+    firedRef.current = true;
+    tap();
+    onPress();
+  }, [onPress]);
+
+  const handlePress = useCallback(() => {
+    // A normal tap already acted on press-in; only an accessibility click
+    // (onPress with no press-in) reaches here.
+    if (firedRef.current) return;
+    tap();
+    onPress();
+  }, [onPress]);
+
+  const handlePressOut = useCallback(() => {
+    // onPressOut fires before onPress on a normal release: drop the latch on
+    // the next tick so this release's onPress still sees it, while the next
+    // touch (or a cancelled press, where no onPress arrives) starts clean.
+    setTimeout(() => {
+      firedRef.current = false;
+    }, 0);
+  }, []);
+
+  return (
+    <ScalePressable
+      style={styles.roundBtn}
+      onPressIn={handlePressIn}
+      onPress={handlePress}
+      onPressOut={handlePressOut}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+    >
+      <Icon name={icon} size={15} color={colors.bg} />
+    </ScalePressable>
+  );
+}
+
+/**
  * `.current-card` — the applied pair plus the next wallpaper in the library.
  * Memoised so a scroll commit that leaves the applied pair untouched does not
  * rebuild it.
@@ -700,28 +770,16 @@ function CurrentCardView({
       </View>
 
       <View style={styles.actions}>
-        <ScalePressable
-          style={styles.roundBtn}
-          onPress={() => {
-            tap();
-            onNext();
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={t('home.next')}
-        >
-          <Icon name="arrowRight" size={15} color={colors.bg} />
-        </ScalePressable>
-        <ScalePressable
-          style={styles.roundBtn}
-          onPress={() => {
-            tap();
-            onShuffle();
-          }}
-          accessibilityRole="button"
-          accessibilityLabel={t('home.shuffle')}
-        >
-          <Icon name="shuffle" size={15} color={colors.bg} />
-        </ScalePressable>
+        <CardActionButton
+          onPress={onNext}
+          label={t('home.next')}
+          icon="arrowRight"
+        />
+        <CardActionButton
+          onPress={onShuffle}
+          label={t('home.shuffle')}
+          icon="shuffle"
+        />
       </View>
     </View>
   );
@@ -1365,17 +1423,23 @@ export default function HomeScreen({ isPagerDragging = false }: HomeScreenProps)
 
   /**
    * Makes `target` the applied pair and writes it to the device through the
-   * native bridge. `applyWithSavedFraming()` reproduces the framing the preview
-   * saved for this wallpaper (pan / pinch) instead of centre-covering the photo
-   * again; the write is fire-and-forget, so a failed one must not stop the app
-   * from showing the new pair.
+   * native bridge. The store is updated FIRST — synchronously, before the
+   * bridge is even asked to write — so the card and the strip switch on the
+   * touch itself and a slow (or never-resolving) native write can never block
+   * or gate the button. `applyWithSavedFraming()` then reproduces the framing
+   * the preview saved for this wallpaper (pan / pinch) instead of
+   * centre-covering the photo again; the write is fire-and-forget, so a failed
+   * one must not stop the app from showing the new pair. The native manual
+   * write does not emit `WallflowWallpaperApplied`, so this `setCurrent` is
+   * what keeps `homeWallpaperId` / `lockWallpaperId` in step with the pair
+   * that was actually written to BOTH surfaces.
    */
   const applyWallpaper = useCallback(
     (target: Wallpaper) => {
+      setCurrent(target.id, 'both');
       applyWithSavedFraming(target.id, target.uri, 'both').catch(() => {
         /* the bridge reports failure with `false`; never a rejection */
       });
-      setCurrent(target.id, 'both');
     },
     [setCurrent]
   );
@@ -1411,13 +1475,17 @@ export default function HomeScreen({ isPagerDragging = false }: HomeScreenProps)
   const shuffle = useCallback(() => {
     const { wallpapers: library, homeWallpaperId } = useStore.getState();
     const total = library.length;
-    if (total < 2) return;
+    if (!total) return;
     const applied = homeWallpaperId
       ? library.findIndex((wallpaper) => wallpaper.id === homeWallpaperId)
       : -1;
     const current = applied >= 0 ? applied : virtualAt(offsetRef.current, total) % total;
+    // With a single wallpaper there is nothing else to draw: re-apply it
+    // instead of silently dropping the press.
     let index = current;
-    while (index === current) index = Math.floor(Math.random() * total);
+    if (total > 1) {
+      while (index === current) index = Math.floor(Math.random() * total);
+    }
     const target = library[index];
     if (!target) return;
     applyWallpaper(target);

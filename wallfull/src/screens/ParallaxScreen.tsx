@@ -488,7 +488,7 @@ export default function ParallaxScreen() {
     setBusy(true);
     setStatus(null);
     try {
-      const result = await setParallaxWallpaper(uris);
+      const result = await setParallaxWallpaper(uris, [...ids]);
       if (!result.ok) {
         setStatus(STATUS_FAILED);
         return;

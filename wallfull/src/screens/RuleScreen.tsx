@@ -188,7 +188,7 @@ import {
   localizedRuleName,
   useT,
 } from '../i18n';
-import { resolveParallaxUris } from '../native/parallax';
+import { resolveParallaxIds, resolveParallaxUris } from '../native/parallax';
 import {
   openParallaxPicker,
   setParallaxWallpaper,
@@ -1566,7 +1566,8 @@ export default function RuleScreen() {
      */
     if (nextActive && current.trigger === 'parallax') {
       const uris = resolveParallaxUris(current, state.wallpapers);
-      if (uris.length > 0) void setParallaxWallpaper(uris);
+      const ids = resolveParallaxIds(current);
+      if (uris.length > 0) void setParallaxWallpaper(uris, ids);
       // Parallax owns the surface: no other rule may stay active.
       state.rules.forEach(rule => {
         if (rule.id !== ruleId && rule.active) {
@@ -1614,7 +1615,7 @@ export default function RuleScreen() {
     setParallaxStatus(null);
     try {
       // 1. Store the layers; the picker reads this exact stack.
-      await setParallaxWallpaper(uris);
+      await setParallaxWallpaper(uris, resolveParallaxIds(current));
       // 2. Go straight to the system live-wallpaper picker — no direct-bind
       //    verdict is inspected and no still fallback is written.
       const opened = await openParallaxPicker();
@@ -1626,10 +1627,15 @@ export default function RuleScreen() {
     }
   }, [activateParallaxRule, applyingParallax, ruleId]);
 
-  const openPreview = useCallback(
-    (wallpaperId: string) => navigation.navigate('Preview', { wallpaperId }),
-    [navigation],
-  );
+  /**
+   * Opening a rule thumbnail's preview: the same `tap()` tick Home and the
+   * album page use, fired BEFORE navigation so the tap is felt on the glass
+   * while the Preview screen is still mounting.
+   */
+  const openPreview = useCallback((wallpaperId: string) => {
+    tap();
+    navigation.navigate('Preview', { wallpaperId });
+  }, [navigation]);
 
   const openParallaxPreview = useCallback(
     () => navigation.navigate('ParallaxPreview', { ruleId }),

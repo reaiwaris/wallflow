@@ -1839,8 +1839,8 @@ const SyncBody = memo(function SyncBody() {
       <View style={styles.sheetNote}>
         <Text style={styles.sheetNoteText}>
           {language === 'zh'
-            ? '坚果云：服务器地址填 https://dav.jianguoyun.com/dav/ ，密码使用「应用密码」（不是登录密码）。只填目录也可以，备份会保存为 wallflow-backup.zip。'
-            : 'Jianguoyun: enter https://dav.jianguoyun.com/dav/ as the server URL and use an app password (应用密码), not your login password. A folder URL stores the backup as wallflow-backup.zip.'}
+            ? '坚果云填 https://dav.jianguoyun.com/dav/ ，使用「应用密码」。'
+            : 'Jianguoyun: enter https://dav.jianguoyun.com/dav/ and use an app password (应用密码).'}
         </Text>
       </View>
       <SheetRow

@@ -446,8 +446,42 @@ function normalizeParallaxAnswer(answer: unknown): ParallaxResult | null {
  * then only has to branch on `needsPick` to know whether the system picker still
  * has to be opened.
  */
+/**
+ * Persists the preview framing (scale + dp offsets) for one wallpaper so the
+ * gyroscope wallpaper recomposes its layers with the same composition. Best
+ * effort: a missing native method is simply ignored — the AsyncStorage copy is
+ * still the source of truth for the preview itself.
+ */
+export async function saveWallpaperFraming(
+  id: string,
+  framing: { scale: number; x: number; y: number }
+): Promise<boolean> {
+  const bridge = native as (typeof native & {
+    saveWallpaperFraming?: (
+      id: string,
+      scale: number,
+      x: number,
+      y: number
+    ) => Promise<unknown>;
+  }) | null;
+  if (!bridge || typeof bridge.saveWallpaperFraming !== 'function') return false;
+  try {
+    if (!id) return false;
+    await bridge.saveWallpaperFraming(
+      id,
+      safeNumber(framing.scale, 1),
+      safeNumber(framing.x, 0),
+      safeNumber(framing.y, 0)
+    );
+    return true;
+  } catch (error) {
+    console.warn('[wallflow] saveWallpaperFraming failed', error);
+    return false;
+  }
+}
 export async function setParallaxWallpaper(
-  uris: string[]
+  uris: string[],
+  ids?: string[]
 ): Promise<ParallaxResult> {
   const sources = uris
     .map((uri) => (typeof uri === 'string' ? uri.trim() : ''))
@@ -466,6 +500,20 @@ export async function setParallaxWallpaper(
     // A source must not contain a raw comma: the native argument is a CSV. A
     // uri that does is percent-encoded by its own scheme, and `file://` paths
     // from the importer never carry one.
+    // Remember which wallpaper each layer came from, so the service can look up
+    // its saved framing when it recomposes the layers.
+    if (ids && ids.length > 0) {
+      const selectionBridge = bridge as typeof bridge & {
+        saveParallaxSelection?: (json: string) => Promise<unknown>;
+      };
+      if (typeof selectionBridge.saveParallaxSelection === 'function') {
+        try {
+          await selectionBridge.saveParallaxSelection(JSON.stringify(ids));
+        } catch (error) {
+          console.warn('[wallflow] saveParallaxSelection failed', error);
+        }
+      }
+    }
     const answer = await bridge.setParallaxWallpaper(sources.join(','));
     return normalizeParallaxAnswer(answer) ?? PARALLAX_UNAVAILABLE;
   } catch (error) {

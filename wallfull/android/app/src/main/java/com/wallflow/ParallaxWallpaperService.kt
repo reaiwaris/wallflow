@@ -1153,7 +1153,8 @@ class ParallaxWallpaperService : WallpaperService() {
          */
         override fun onSharedPreferenceChanged(sharedPreferences: SharedPreferences?, key: String?) {
             try {
-                if (destroyed || key != KEY_LAYERS) return
+                if (destroyed) return
+                if (key != KEY_LAYERS && key != KEY_FRAMING_REVISION) return
                 handler.post {
                     guarded("onSharedPreferenceChanged") {
                         if (destroyed) return@guarded
@@ -1181,6 +1182,39 @@ class ParallaxWallpaperService : WallpaperService() {
          * file that is missing or undecodable instead of losing the whole
          * pager. A changed stack restarts the pager on its first photo.
          */
+        /**
+         * Re-composes one decoded layer with the user's saved framing: cover the
+         * screen, scale about the centre, translate by the dp offset, then crop.
+         * Mirrors what the still-wallpaper writer does for the same photo.
+         */
+        private fun framedLayer(bitmap: Bitmap, framing: FloatArray?): Bitmap {
+            if (framing == null) return bitmap
+            return try {
+                val metrics = appContext.resources.displayMetrics
+                val screenW = metrics.widthPixels
+                val screenH = metrics.heightPixels
+                if (screenW <= 0 || screenH <= 0) return bitmap
+                val out = Bitmap.createBitmap(screenW, screenH, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(out)
+                val cover = maxOf(
+                    screenW.toFloat() / bitmap.width,
+                    screenH.toFloat() / bitmap.height
+                )
+                val scale = cover * framing[0]
+                val drawnW = bitmap.width * scale
+                val drawnH = bitmap.height * scale
+                val left = (screenW - drawnW) / 2f + framing[1] * metrics.density
+                val top = (screenH - drawnH) / 2f + framing[2] * metrics.density
+                val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+                canvas.drawBitmap(bitmap, null, RectF(left, top, left + drawnW, top + drawnH), paint)
+                if (bitmap !== out && !bitmap.isRecycled) bitmap.recycle()
+                out
+            } catch (error: Throwable) {
+                Log.w(TAG, "could not apply the saved framing; using the centre crop", error)
+                bitmap
+            }
+        }
+
         private fun loadLayers() {
             val paths = layerPaths(appContext).take(MAX_LAYERS)
             val signature = paths.joinToString("\n")
@@ -1268,12 +1302,55 @@ class ParallaxWallpaperService : WallpaperService() {
          */
         const val KEY_ENGINE_BOUND_AT = "engine_bound_at"
 
+        /**
+         * `Long`: bumped whenever a photo's framing changes. The engine
+         * listens to it and reloads its layer bitmaps, so an adjusted
+         * composition reaches the gyroscope wallpaper without re-selecting it.
+         */
+        const val KEY_FRAMING_REVISION = "framing_revision"
+
         /** At most six images, as the 光栅 design specifies. */
         const val MAX_LAYERS = 6
 
         /** This app's parallax preferences, shared by the module and the engine. */
         fun prefs(context: Context): SharedPreferences =
             context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+        /**
+         * Per-wallpaper framing saved from the preview: scale, x, y (x/y
+         * in dp). The preview writes the same values through
+         * WallpaperModule.saveWallpaperFraming; the parallax layers are
+         * re-composed with them so the gyroscope wallpaper keeps the exact
+         * composition the user adjusted.
+         */
+        const val FRAMING_PREFS = "wallflow_framing"
+
+        fun saveFraming(context: Context, id: String, scale: Float, x: Float, y: Float) {
+            if (id.isEmpty()) return
+            context.getSharedPreferences(FRAMING_PREFS, Context.MODE_PRIVATE).edit()
+                .putFloat(id + ".scale", scale)
+                .putFloat(id + ".x", x)
+                .putFloat(id + ".y", y)
+                .commit()
+            try {
+                prefs(context).edit()
+                    .putLong(KEY_FRAMING_REVISION, System.currentTimeMillis())
+                    .commit()
+            } catch (_: Throwable) {
+            }
+        }
+
+        /** { scale, x, y } for [id], or null when the photo was never adjusted. */
+        fun framingFor(context: Context, id: String): FloatArray? {
+            if (id.isEmpty()) return null
+            val prefs = context.getSharedPreferences(FRAMING_PREFS, Context.MODE_PRIVATE)
+            if (!prefs.contains(id + ".scale")) return null
+            val scale = prefs.getFloat(id + ".scale", 1f)
+            val x = prefs.getFloat(id + ".x", 0f)
+            val y = prefs.getFloat(id + ".y", 0f)
+            if (!scale.isFinite() || scale <= 0f) return null
+            return floatArrayOf(scale, x, y)
+        }
 
         /** The stored layer paths, in front-to-back order (empty before the first set). */
         fun layerPaths(context: Context): List<String> =

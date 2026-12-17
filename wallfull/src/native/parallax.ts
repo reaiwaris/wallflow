@@ -42,6 +42,25 @@ export function resolveParallaxUris(
   return uris;
 }
 
+/**
+ * The wallpaper ids behind [resolveParallaxUris], in the same order. The native
+ * service uses them to look up each photo's saved framing, so the gyroscope
+ * wallpaper shows the composition the user adjusted in the preview.
+ */
+export function resolveParallaxIds(rule: Pick<Rule, 'screens'>): string[] {
+  const ids =
+    rule.screens.lock.length > 0 ? rule.screens.lock : rule.screens.home;
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const id of ids) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    result.push(id);
+    if (result.length >= PARALLAX_MAX_LAYERS) break;
+  }
+  return result;
+}
+
 /* --------------------------------------------------- live tilt preview */
 
 /**

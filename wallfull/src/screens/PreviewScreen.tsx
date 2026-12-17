@@ -154,6 +154,7 @@ import {
   openLiveWallpaperPicker as openLiveWallpaperPickerNative,
   setLiveWallpaper as setLiveWallpaperNative,
   setLiveWallpaperVideo as setLiveWallpaperVideoNative,
+  saveWallpaperFraming,
   subscribeLiveWallpaperSelected,
 } from '../native/wallpaper';
 import { photo, tap } from '../services/haptics';
@@ -1190,6 +1191,9 @@ export default function PreviewScreen() {
       ).catch(() => {
         /* storage full must not break the preview */
       });
+      // Keep a native copy too: the gyroscope wallpaper reads it when it
+      // recomposes its layers, so it shows the same composition.
+      if (item) void saveWallpaperFraming(item.id, next);
     },
     [frame.height, frame.width, positionKey]
   );
@@ -2242,15 +2246,30 @@ export default function PreviewScreen() {
    * preview.js's `translate3d(x, y, 0) scale(s)`, so the offsets stay in
    * screen pixels instead of being multiplied by the zoom.
    */
+  /**
+   * The entrance scale is multiplied into the pinch scale instead of being a
+   * second 	ransform entry: React Native keeps only the LAST transform in a
+   * style array, so a separate enterStyle transform silently killed pinch and
+   * pan. Keeping one transform array makes both work together.
+   */
+  const enterScale = useMemo(
+    () =>
+      enter.interpolate({
+        inputRange: [0, 1],
+        outputRange: [ENTER_SCALE, 1],
+      }),
+    [enter]
+  );
+
   const zoomStyle = useMemo(
     () => ({
       transform: [
         { translateX: zoomOffsetX },
         { translateY: zoomOffsetY },
-        { scale: zoomScale },
+        { scale: Animated.multiply(zoomScale, enterScale) },
       ],
     }),
-    [zoomOffsetX, zoomOffsetY, zoomScale]
+    [zoomOffsetX, zoomOffsetY, zoomScale, enterScale]
   );
 
   /**
@@ -2260,20 +2279,7 @@ export default function PreviewScreen() {
    * both native driven. The controls above the frame are already in place, so
    * the preview grows around them rather than popping in as a whole.
    */
-  const enterStyle = useMemo(
-    () => ({
-      opacity: enter,
-      transform: [
-        {
-          scale: enter.interpolate({
-            inputRange: [0, 1],
-            outputRange: [ENTER_SCALE, 1],
-          }),
-        },
-      ],
-    }),
-    [enter]
-  );
+  const enterStyle = useMemo(() => ({ opacity: enter }), [enter]);
 
   const backdropStyle = useMemo(() => ({ opacity: backdropFade }), [backdropFade]);
 

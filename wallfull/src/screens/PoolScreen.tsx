@@ -85,6 +85,7 @@ import {
 import { Icon, type IconName } from '../components/Icon';
 import ScalePressable from '../components/Pressable/ScalePressable';
 import { useT } from '../i18n';
+import { tap } from '../services/haptics';
 import { importImages } from '../services/importer';
 import { canAddPhotos, requestLicenceSheet } from '../services/licence';
 import { useStore, type Pool, type Wallpaper } from '../store/state';
@@ -831,6 +832,9 @@ export default function PoolScreen() {
   const handleTilePress = useCallback(
     (id: string) => {
       if (selectionRef.current.size === 0) {
+        // The same tick Home uses: tapping a photo opens the preview, so the
+        // tap is felt BEFORE navigation, not after the new screen mounts.
+        tap();
         navigation.navigate('Preview', { wallpaperId: id });
         return;
       }
