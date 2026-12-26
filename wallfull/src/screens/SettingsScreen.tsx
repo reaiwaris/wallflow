@@ -65,9 +65,8 @@
  * keyboardShouldPersistTaps="handled", and the host scrolls the focused field
  * above the keyboard itself (measure + the reported keyboard top), so a field
  * is reachable even when the platform does not pan it into view. Every TextInput
- * is a <SheetInput/>, so 云同步's 服务器地址 / 用户名 / 密码 and 许可证's
- * 激活码 all ask the host to reveal them on focus. The 许可证 field is the one
- * monospace input, because a code is checked symbol by symbol.
+ * is a <SheetInput/>, so 云同步's 服务器地址 / 用户名 / 密码 all ask the host to
+ * reveal them on focus.
  *
  * Motion — the screen owns exactly ONE sheet host (<SheetHost/>) and the host
  * owns exactly one Animated.Value (`elapsed`, a 0…320ms clock on a linear
@@ -112,7 +111,7 @@
  *     and rises 6px; the chevron turns 180° on the same clock. Opening another
  *     row closes the open one first — the panels are an accordion.
  *   • Panels that need real input keep the bottom sheet (云同步 /
- *     备份与恢复 / 许可证 / 清理缓存, plus 关于); 检查更新 only opens a sheet
+ *     备份与恢复 / 清理缓存, plus 关于); 检查更新 only opens a sheet
  *     when a newer release is found. They keep the reference chrome and their
  *     actual controls, writing through `store.setSettings`:
  *
@@ -120,10 +119,6 @@
  *   备份与恢复  导出为 ZIP / 从备份恢复 buttons, a status line, and a 确认恢复
  *               step between picking a .zip (or old .json) backup and
  *               replacing the library
- *   许可证      状态 (未激活 / Pro 已激活), and for Pro the stored 激活码 and
- *               激活时间 plus 取消授权; 未激活 shows the monospace key field
- *               and 激活. Activation is the offline checksum in
- *               src/services/licence.ts — never a network call.
  *   清理缓存    壁纸 / 未引用 counts + 清理未引用壁纸 button
  *   检查更新     checks Gitee (zh) / GitHub (en) from the row itself: 检测中 /
  *               网络不可用 / 已是最新版本, or the notes sheet with 立即更新 / 稍后
@@ -144,30 +139,28 @@
  *
  * The live-wallpaper row is gone: the parallax picker
  * (src/screens/ParallaxScreen.tsx) is no longer part of the settings list at
- * all — it is reachable only through the rule flow — so neither the row nor its
- * Pro gate belongs to this page. 设置 therefore has no live-wallpaper
- * preference, no premium sheet and no Pro upsell of its own.
+ * all — it is reachable only through the rule flow — so neither the row nor any
+ * gating belongs to this page. 设置 therefore has no live-wallpaper
+ * preference and no upsell of its own.
  *
  * 关于 is its own one-row group at the bottom: its value carries the version
  * plus the three library counts, and the press opens the same settings.about
  * sheet as the card's info plate. The 关于与帮助 group — 用户手册 / 隐私政策 /
- * 免责声明 — is the one block whose rows are plain navigations: each carries its
- * LegalDocId and pushes the Legal screen, exactly like src/views/settings.js
- * (#/legal/manual, #/legal/privacy, #/legal/terms).
+ * 免责声明 / 开源说明 — is the one block whose rows are plain navigations: each
+ * carries its LegalDocId and pushes the Legal screen, exactly like
+ * src/views/settings.js (#/legal/manual, #/legal/privacy, #/legal/terms,
+ * #/legal/opensource).
  *
  * The store gaps are wired as far as the current `Settings` type allows:
  *   • WebDAV credentials (user / password) have no fields in `Settings`, so
  *     src/services/sync.ts persists them beside the URL as `syncUser` /
  *     `syncPassword` in the same settings slice (`syncUrl`, `syncEnabled`,
  *     `lastSyncAt` are the typed fields); the sheet reads them back on open.
- *   • The licence is real now: `settings.licence` stores `{ tier, code,
- *     activatedAt }` and src/services/licence.ts validates a
- *     `WF-XXXX-XXXX-XXXX` code with the checksum documented in that file. The
- *     许可证 row value reads it back through `licenceFromSettings`, which
- *     re-runs the check, so a corrupted value never reads 已激活.
- *     `licenseTier` stays as a legacy mirror only.
- *   • The live-wallpaper row (and its `canApplyLiveWallpaper()` Pro gate) has
- *     been removed from this screen: the picker now lives in the rule flow only.
+ *   • The licence row and its sheet are gone: every feature is free, so no
+ *     code is asked for anywhere. `settings.licence` / `licenseTier` remain in
+ *     the persisted shape for older backups but are no longer read here.
+ *   • The live-wallpaper row has been removed from this screen: the picker now
+ *     lives in the rule flow only.
  *   • The 自动化 and 自动化自检 rows are gone too: the Permissions page already
  *     surfaces the same background-automation switches and diagnostics entry
  *     (NOTES).
@@ -196,7 +189,7 @@
  *     the rules tab frame for frame
  *   • SettingsList is a memo component with stable props. It subscribes to one
  *     derived string per displayed value (sync / language /
- *     license / about) instead of to the whole `settings`
+ *     about) instead of to the whole `settings`
  *     object, so a write to a setting no row shows (accent, rotationMinutes, a
  *     keystroke in a URL field) never enters this subtree; of the other library
  *     slices it reads only the three counts the 清理缓存 and 关于 rows display,
@@ -286,7 +279,7 @@ import {
 } from 'react-native';
 import Svg, { Path, Rect } from 'react-native-svg';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
+import { useNavigation } from '@react-navigation/native';
 import type { NativeStackNavigationProp } from '@react-navigation/native-stack';
 
 import { Icon } from '../components/Icon';
@@ -316,16 +309,6 @@ import {
   uploadBackup,
 } from '../services/sync';
 import { success as successHaptic, warn as warnHaptic } from '../services/haptics';
-import {
-  FREE_PHOTO_LIMIT,
-  FREE_RULE_LIMIT,
-  MAX_CODE_INPUT,
-  activate,
-  consumeLicenceSheetRequest,
-  deactivate,
-  licenceFromSettings,
-  type ActivationError,
-} from '../services/licence';
 import {
   CURRENT_APP_VERSION,
   checkForUpdate,
@@ -380,7 +363,7 @@ const LOGO_BG = '#0A0A0A';
 const STATS_INK = '#E7E7EC';
 const WHITE = '#FFFFFF';
 const INK = '#0A0A0A';
-/** 许可证 codes are compared symbol by symbol: use the platform monospace face. */
+/** Fixed-width values use the platform monospace face. */
 const MONO_FONT = Platform.select({ ios: 'Menlo', default: 'monospace' });
 
 /** .sheet — #17171B; the panel rises from its own height. */
@@ -469,13 +452,6 @@ const LANGUAGES: readonly { id: LanguagePreference; labelKey: string }[] = [
   { id: 'en', labelKey: 'settings.values.languageEn' },
 ];
 
-/** i18n keys for the three offline activation failures. */
-const ACTIVATION_ERROR_KEYS: Record<ActivationError, string> = {
-  empty: 'settings.license.error.empty',
-  format: 'settings.license.error.format',
-  checksum: 'settings.license.error.checksum',
-};
-
 /** Resolve the stored accent id to its swatch colour (fallback --accent). */
 function accentColor(id: string): string {
   const match = ACCENTS.find((accent) => accent.id === id);
@@ -490,13 +466,6 @@ function formatLastSync(timestamp: number, language: Language): string {
   return language === 'zh'
     ? `${date.getMonth() + 1}月${date.getDate()}日 ${time}`
     : `${date.getMonth() + 1}/${date.getDate()} ${time}`;
-}
-
-/** 许可证's 激活时间 — the local calendar day of the activation, no locale. */
-function formatActivationDate(timestamp: number): string {
-  const date = new Date(timestamp);
-  const pad = (value: number) => String(value).padStart(2, '0');
-  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
 /* ---------------------------------------------------------- settings extras */
@@ -672,7 +641,7 @@ type SettingsRowData = {
   icon: RowGlyphName;
   /**
    * i18n key for a value that never changes while the screen is open (品牌色,
-   * 陀螺仪, the version line). Live values (sync / language / license /
+   * 陀螺仪, the version line). Live values (sync / language /
    * cache / about) are resolved by SettingsList instead.
    */
   valueKey?: string;
@@ -696,14 +665,15 @@ type ResolvedRow = SettingsRowData & { label: string; value?: string };
 /**
  * The seven `.list-group` blocks of the screen, in order:
  * sync | language + appearance | permissions |
- * backup + license + cache | update | 关于与帮助 (manual / privacy / terms) |
+ * backup + cache | update | 关于与帮助 (manual / privacy / terms /
+ * opensource) |
  * 关于.
  *
  * The groups carry no captions: the card itself is the grouping, and two blocks
  * are separated by the list's one 12px rhythm (ITEM_GAP) and nothing else — the
  * old 12/600 section titles are gone, so no skipped line sits above a card.
  *
- * The value of sync / language / license is resolved
+ * The value of sync / language is resolved
  * from the live settings slice by `SettingsList`; the remaining values are
  * i18n keys (品牌色, and the version line), so this module never subscribes to
  * the store on its own. The two rows whose value is a library count — 清理缓存 and
@@ -714,7 +684,7 @@ type ResolvedRow = SettingsRowData & { label: string; value?: string };
  * under their row; every other row either navigates or opens its sheet. 权限配置
  * routes to a page instead: this port follows the WebView (navigation →
  * Permissions). The 自动化 and 自动化自检 rows are gone because the Permissions
- * page owns the same automation controls. The 关于与帮助 block is the same shape: its three rows
+ * page owns the same automation controls. The 关于与帮助 block is the same shape: its four rows
  * carry a LegalDocId and push the Legal screen instead of opening a sheet. 关于
  * opens its sheet like any other panel.
  */
@@ -759,7 +729,6 @@ const GROUPS: readonly {
     key: 'backup',
     rows: [
       { key: 'backup', labelKey: 'settings.rows.backup', icon: 'database' },
-      { key: 'license', labelKey: 'settings.rows.license', icon: 'key' },
       { key: 'cache', labelKey: 'settings.rows.cache', icon: 'trash' },
     ],
   },
@@ -782,6 +751,7 @@ const GROUPS: readonly {
       { key: 'manual', labelKey: 'settings.rows.manual', icon: 'manual', legal: 'manual' },
       { key: 'privacy', labelKey: 'settings.rows.privacy', icon: 'privacy', legal: 'privacy' },
       { key: 'terms', labelKey: 'settings.rows.terms', icon: 'warning', legal: 'terms' },
+      { key: 'opensource', labelKey: 'settings.rows.opensource', icon: 'info', legal: 'opensource' },
     ],
   },
   {
@@ -792,7 +762,7 @@ const GROUPS: readonly {
 ];
 
 /**
- * Row id → LegalDocId for the three rows that push the Legal screen. Built once
+ * Row id → LegalDocId for the four rows that push the Legal screen. Built once
  * at module scope, so the screen's single `openRow(rowId)` handler resolves the
  * destination from an id without walking GROUPS on a press.
  */
@@ -806,8 +776,16 @@ const LEGAL_BY_ROW: Readonly<Record<string, LegalDocId>> = (() => {
   return map;
 })();
 
+/**
+ * App.tsx still narrows the Legal route's id to the three original documents.
+ * LegalDocId now also carries 'opensource', so cast at this single navigation
+ * boundary until RootStackParamList imports LegalDocId (App.tsx is outside this
+ * change's file list).
+ */
+type LegalRouteId = RootStackParamList['Legal']['id'];
+
 /*
- * The live row values (sync / language / license) and the two
+ * The live row values (sync / language) and the two
  * library counts used to be resolved here from a `Settings` snapshot. They now
  * live in `SettingsList`, which subscribes to the raw primitives and translates
  * them with the live `t` — a change of language must rebuild the values too.
@@ -823,7 +801,6 @@ const LEGAL_BY_ROW: Readonly<Record<string, LegalDocId>> = (() => {
 type SheetState =
   | { kind: 'sync' }
   | { kind: 'backup' }
-  | { kind: 'license' }
   | { kind: 'cache' }
   | { kind: 'about' }
   | { kind: 'update'; release: UpdateResult };
@@ -831,7 +808,6 @@ type SheetState =
 /** Module constants so re-opening a sheet is the same identity every time. */
 const SYNC_SHEET: SheetState = { kind: 'sync' };
 const BACKUP_SHEET: SheetState = { kind: 'backup' };
-const LICENSE_SHEET: SheetState = { kind: 'license' };
 const CACHE_SHEET: SheetState = { kind: 'cache' };
 const ABOUT_SHEET: SheetState = { kind: 'about' };
 
@@ -839,7 +815,6 @@ const ABOUT_SHEET: SheetState = { kind: 'about' };
 const SHEET_TITLE_KEYS: Record<SheetState['kind'], string> = {
   sync: 'settings.sheetTitles.sync',
   backup: 'settings.sheetTitles.backup',
-  license: 'settings.sheetTitles.license',
   cache: 'settings.sheetTitles.cache',
   about: 'settings.sheetTitles.about',
   update: 'settings.sheetTitles.update',
@@ -1414,7 +1389,7 @@ const SheetValue = memo(function SheetValue({
   monospace,
 }: {
   children: React.ReactNode;
-  /** 许可证密钥 / 激活码: fixed-width symbols are easier to verify. */
+  /** Render in the platform monospace face. */
   monospace?: boolean;
 }) {
   return (
@@ -1519,7 +1494,7 @@ type SheetInputProps = {
   autoCapitalize?: TextInputProps['autoCapitalize'];
   autoCorrect?: boolean;
   maxLength?: number;
-  /** Render in the platform monospace face (许可证's activation code). */
+  /** Render in the platform monospace face. */
   monospace?: boolean;
   accessibilityLabel?: string;
 };
@@ -2296,155 +2271,6 @@ const BackupBody = memo(function BackupBody() {
 });
 
 /**
- * 许可证 — the offline activation sheet.
- *
- * 未激活 shows the activation-code field and 激活; Pro shows the stored code and
- * the day it was activated, plus 取消授权. The field is monospace because a code
- * is verified symbol by symbol. `activate()` does all of the work — normalising
- * the input, checking the checksum and writing the settings slice — so this body
- * only maps its three failure reasons to copy, fires the shared success haptic
- * on a good code, and lets the list's 许可证 row re-derive its value from the
- * store.
- */
-const LicenseBody = memo(function LicenseBody() {
-  const t = useT();
-  const licence = useStore(state => licenceFromSettings(state.settings));
-  const accent = useAccentColor();
-
-  const [key, setKey] = useState('');
-  const [status, setStatus] = useState<string | null>(null);
-  /** 激活后's heading carries the live accent; one array per accent value. */
-  const afterTitleStyle = useMemo(
-    () => [styles.compareTitle, { color: accent }],
-    [accent],
-  );
-
-  const handleActivate = useCallback(() => {
-    const result = activate(key);
-    if (!result.ok) {
-      warnHaptic();
-      setStatus(t(ACTIVATION_ERROR_KEYS[result.reason]));
-      return;
-    }
-    successHaptic();
-    setKey('');
-    setStatus(t('settings.license.activated'));
-  }, [key, t]);
-
-  const handleDeactivate = useCallback(() => {
-    deactivate();
-    setStatus(t('settings.license.deactivated'));
-  }, [t]);
-
-  return (
-    <>
-      {/* 激活前 vs 激活后 — the one place the free ceilings and what Pro adds
-          are shown side by side, before the code field or the 已激活 rows. */}
-      <View style={styles.compareCard}>
-        <View style={styles.compareColumn}>
-          <Text style={styles.compareTitle}>
-            {t('settings.license.compare.beforeTitle')}
-          </Text>
-          <Text style={styles.compareItem}>
-            {t('settings.license.compare.beforePhotos', {
-              count: FREE_PHOTO_LIMIT,
-            })}
-          </Text>
-          <Text style={styles.compareItem}>
-            {t('settings.license.compare.beforeRules', {
-              count: FREE_RULE_LIMIT,
-            })}
-          </Text>
-        </View>
-        <View style={styles.compareDivider} />
-        <View style={styles.compareColumn}>
-          <Text style={afterTitleStyle}>
-            {t('settings.license.compare.afterTitle')}
-          </Text>
-          <Text style={styles.compareItem}>
-            {t('settings.license.compare.afterPhotos')}
-          </Text>
-          <Text style={styles.compareItem}>
-            {t('settings.license.compare.afterRules')}
-          </Text>
-          <Text style={styles.compareItem}>
-            {t('settings.license.compare.afterLive')}
-          </Text>
-        </View>
-      </View>
-      <SheetRow
-        label={t('settings.license.status')}
-        control={
-          <SheetValue>
-            {licence
-              ? t('settings.license.activeValue')
-              : t('settings.license.inactiveValue')}
-          </SheetValue>
-        }
-      />
-      {licence ? (
-        <>
-          <SheetRow
-            divider
-            label={t('settings.license.code')}
-            control={<SheetValue monospace>{licence.code}</SheetValue>}
-          />
-          <SheetRow
-            divider
-            label={t('settings.license.activatedAt')}
-            control={
-              <SheetValue>{formatActivationDate(licence.activatedAt)}</SheetValue>
-            }
-          />
-          <View style={styles.actionsBlock}>
-            <View style={styles.actionsRow}>
-              <SheetAction
-                label={t('settings.license.deactivate')}
-                tone="secondary"
-                accent={accent}
-                onPress={handleDeactivate}
-              />
-            </View>
-            {status ? <Text style={styles.actionNote}>{status}</Text> : null}
-          </View>
-        </>
-      ) : (
-        <>
-          <SheetField
-            label={t('settings.license.key')}
-            accent={accent}
-            value={key}
-            onChangeText={setKey}
-            onSubmitEditing={handleActivate}
-            placeholder="WF-XXXX-XXXX-XXXX"
-            autoCapitalize="characters"
-            maxLength={MAX_CODE_INPUT}
-            monospace
-          />
-          <View style={styles.actionsBlock}>
-            <View style={styles.actionsRow}>
-              <SheetAction
-                label={t('settings.license.activate')}
-                accent={accent}
-                onPress={handleActivate}
-                disabled={!key.trim()}
-              />
-            </View>
-            {status ? (
-              <Text style={styles.actionNote}>{status}</Text>
-            ) : (
-              <Text style={styles.actionNote}>
-                {t('settings.license.offlineNote')}
-              </Text>
-            )}
-          </View>
-        </>
-      )}
-    </>
-  );
-});
-
-/**
  * The About body: the version line and the three counts the card already
  * renders, as rows. The reference hero ("wallflow 0.1.0") is not repeated —
  * the sheet header already carries the title.
@@ -2729,8 +2555,6 @@ const SheetBody = memo(function SheetBody({ sheet, onClose }: SheetBodyProps) {
       return <SyncBody />;
     case 'backup':
       return <BackupBody />;
-    case 'license':
-      return <LicenseBody />;
     case 'cache':
       return <CacheBody />;
     case 'about':
@@ -3156,9 +2980,6 @@ const SettingsList = memo(function SettingsList({
   const syncUrl = useStore(state => state.settings.syncUrl);
   const syncEnabled = useStore(state => state.settings.syncEnabled);
   const languagePreference = useStore(state => state.settings.language);
-  const licenceActive = useStore(
-    state => licenceFromSettings(state.settings) !== null,
-  );
   const wallpaperCount = useStore(state => state.wallpapers.length);
   const poolCount = useStore(state => state.pools.length);
   const ruleCount = useStore(state => state.rules.length);
@@ -3179,9 +3000,6 @@ const SettingsList = memo(function SettingsList({
           ? t('settings.values.webdavEnabled')
           : t('settings.values.webdavConfigured'),
       language: t(languageRow.labelKey),
-      license: licenceActive
-        ? t('settings.values.licenseActive')
-        : t('settings.values.licenseInactive'),
       cache: t('settings.values.wallpaperCount', { count: wallpaperCount }),
       // 检查更新: the screen resolves its async state to this one line
       update: updateStatus ?? '',
@@ -3206,7 +3024,6 @@ const SettingsList = memo(function SettingsList({
     return resolved;
   }, [
     languagePreference,
-    licenceActive,
     poolCount,
     ruleCount,
     syncEnabled,
@@ -3300,17 +3117,6 @@ export default function SettingsScreen() {
   }, []);
 
   /**
-   * A limit sheet's 去激活 leaves a pending request and pushes this screen;
-   * consume it exactly once when 设置 gains focus so 许可证 opens by itself.
-   * An ordinary visit to 设置 (no pending request) stays on the list.
-   */
-  useFocusEffect(
-    useCallback(() => {
-      if (consumeLicenceSheetRequest()) setSheet(LICENSE_SHEET);
-    }, []),
-  );
-
-  /**
    * The one update check. The language picks the mirror (zh → Gitee,
    * en → GitHub); the service never throws, so every path ends in either the
    * inline 已是最新 / 网络不可用 line or the release-notes sheet.
@@ -3382,7 +3188,7 @@ export default function SettingsScreen() {
     (rowId: string) => {
       const legal = LEGAL_BY_ROW[rowId];
       if (legal) {
-        navigation.navigate('Legal', { id: legal });
+        navigation.navigate('Legal', { id: legal as LegalRouteId });
         return;
       }
       switch (rowId) {
@@ -3391,9 +3197,6 @@ export default function SettingsScreen() {
           return;
         case 'backup':
           setSheet(BACKUP_SHEET);
-          return;
-        case 'license':
-          setSheet(LICENSE_SHEET);
           return;
         case 'cache':
           setSheet(CACHE_SHEET);
@@ -3723,8 +3526,8 @@ const styles = StyleSheet.create({
     textAlign: 'right',
   },
   /**
-   * 许可证 codes (input and stored value): the platform monospace face keeps
-   * every symbol the same width, so a mistyped group is easy to spot.
+   * Fixed-width values: the platform monospace face keeps every symbol the
+   * same width.
    */
   monoText: { fontFamily: MONO_FONT },
   /**
@@ -3846,38 +3649,9 @@ const styles = StyleSheet.create({
   /** 允许安装 hint and its ghost button, below the two main actions. */
   updatePermission: { gap: 10 },
 
-  /** A paragraph block in a sheet body (the 确认恢复 step, the licence note). */
+  /** A paragraph block in a sheet body (the 确认恢复 step). */
   sheetNote: { paddingTop: 4, paddingBottom: 16, gap: 8 },
   sheetNoteText: { color: colors.text2, fontSize: 13, lineHeight: 19 },
-
-  /**
-   * 许可证's 激活前 / 激活后 comparison: two equal columns on one surface-2
-   * plate, separated by a hairline, sitting above the status rows.
-   */
-  compareCard: {
-    flexDirection: 'row',
-    alignItems: 'stretch',
-    gap: 14,
-    marginTop: 2,
-    marginBottom: 8,
-    paddingVertical: 14,
-    paddingHorizontal: 16,
-    borderRadius: CARD_RADIUS,
-    backgroundColor: colors.surface2,
-  },
-  compareColumn: { flex: 1, gap: 6 },
-  compareDivider: {
-    width: StyleSheet.hairlineWidth,
-    backgroundColor: colors.line,
-  },
-  compareTitle: {
-    color: colors.text3,
-    fontSize: 13,
-    fontWeight: '700',
-    letterSpacing: -0.1,
-    lineHeight: 18,
-  },
-  compareItem: { color: colors.text2, fontSize: 13, lineHeight: 18 },
 
   // ---------------------------------------------------------- sheet controls
   radio: {

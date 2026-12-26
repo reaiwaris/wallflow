@@ -87,11 +87,9 @@ import ScalePressable from '../components/Pressable/ScalePressable';
 import { useT } from '../i18n';
 import { tap } from '../services/haptics';
 import { importImages } from '../services/importer';
-import { canAddPhotos, requestLicenceSheet } from '../services/licence';
 import { useStore, type Pool, type Wallpaper } from '../store/state';
 import { colors, radius, space, timing } from '../theme';
 import type { RootStackParamList } from '../../App';
-import { LicenceLimitSheet } from './AllPhotosScreen';
 
 /* ------------------------------------------------------------------ tokens */
 
@@ -706,8 +704,6 @@ export default function PoolScreen() {
   const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(EMPTY_SELECTION);
   const [manageOpen, setManageOpen] = useState(false);
   const [pickerOpen, setPickerOpen] = useState(false);
-  /** The free-tier ceiling sheet; opened when an import would cross 30 photos. */
-  const [limitOpen, setLimitOpen] = useState(false);
 
   const [toast, setToast] = useState<{ text: string; icon: IconName } | null>(null);
   const toastProgress = useRef(new Animated.Value(0)).current;
@@ -906,27 +902,11 @@ export default function PoolScreen() {
   /** grid.js pickImages(pool.id): import, then append straight into this album. */
   const handleImport = useCallback(async () => {
     if (importingRef.current) return;
-    // The free tier may keep at most FREE_PHOTO_LIMIT photos. Check before the
-    // system picker opens so the user is not asked to choose photos the store
-    // would then refuse (the picker itself has no selection-limit hook here).
-    if (!canAddPhotos(useStore.getState().wallpapers.length)) {
-      setLimitOpen(true);
-      return;
-    }
     importingRef.current = true;
     try {
-      const beforeCount = useStore.getState().wallpapers.length;
       const result = await importImages(poolId);
-      const afterCount = useStore.getState().wallpapers.length;
       // picker dismissed, or it came back without usable assets: stay quiet
       if (result.cancelled || (!result.imported && !result.failed)) return;
-      // addWallpapers refused the batch at the free ceiling. ImportResult has
-      // no refusal field of its own, so the store's unchanged count is the
-      // signal; no toast may claim a photo was imported when none was stored.
-      if (result.imported > 0 && afterCount <= beforeCount) {
-        setLimitOpen(true);
-        return;
-      }
       if (result.failed && !result.imported) {
         showToast(t('pool.importUnreadable'), 'image');
       } else if (result.failed) {
@@ -958,19 +938,6 @@ export default function PoolScreen() {
 
   const handlePoolDeleted = useCallback(() => {
     if (navigation.canGoBack()) navigation.goBack();
-  }, [navigation]);
-
-  const closeLimit = useCallback(() => setLimitOpen(false), []);
-
-  /**
-   * 去激活: close the ceiling sheet, ask 设置 to open 许可证, and push it. The
-   * request outlives this screen so the licence sheet appears on focus rather
-   * than the settings list.
-   */
-  const activateFromLimit = useCallback(() => {
-    setLimitOpen(false);
-    requestLicenceSheet();
-    navigation.navigate('Settings');
   }, [navigation]);
 
   /* ---------------------------------------------------------------- list */
@@ -1108,12 +1075,6 @@ export default function PoolScreen() {
         options={poolOptions}
         onPick={handlePickPool}
         onClose={() => setPickerOpen(false)}
-      />
-
-      <LicenceLimitSheet
-        visible={limitOpen}
-        onClose={closeLimit}
-        onActivate={activateFromLimit}
       />
     </View>
   );

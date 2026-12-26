@@ -88,8 +88,8 @@ permissions are surfaced in the permissions screen with one-tap deep links.
 - **WebDAV sync** — upload to and download from any WebDAV endpoint you own.
 - **Bilingual** — complete Chinese and English UI, follows the system language
   by default and switches instantly.
-- **Licence** — offline `WF-XXXX-XXXX-XXXX` activation codes; the gyroscope
-  and live wallpapers are Pro features.
+- **Free and open source** — MIT licensed; every feature is available with no
+  activation, no ads and no account.
 
 ## Screenshots
 
@@ -176,12 +176,17 @@ The release bundle embeds the default wallpaper library (127 photos, resized to
 
 ## Licence
 
-Proprietary. All rights reserved. The wallpapers bundled with the demo build are
-placeholders for local testing only — do not redistribute them.
+WallFlow is open source under the [MIT License](LICENSE). The license at the
+repository root covers the whole repository, including the `wallfull/` React
+Native app.
+
+The app is free, and every feature is available with no activation, no ads and
+no account. Third-party components and the bundled Pexels default wallpapers
+remain under their own licenses; the in-app Open Source notice lists them.
 
 ## Links
 
 - [中文 README](README.zh-CN.md)
 - [Website](https://reaiwaris.github.io/wallflow/)
 - [Releases](https://github.com/reaiwaris/wallflow/releases)
-- [Gitee mirror](https://gitee.com/reaiwaris/wallflow)
+- [Gitee mirror](https://gitee.com/warisablimit/wallflow)

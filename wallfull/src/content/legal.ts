@@ -10,7 +10,7 @@
  * renderer.
  */
 
-export type LegalDocId = 'privacy' | 'terms' | 'manual';
+export type LegalDocId = 'privacy' | 'terms' | 'manual' | 'opensource';
 
 export type LegalSection = {
   h: string;
@@ -360,7 +360,50 @@ const terms: LegalDoc = {
   ],
 };
 
-export const LEGAL: Record<LegalDocId, LegalDoc> = { manual, privacy, terms };
+const opensource: LegalDoc = {
+  title: '开源说明',
+  updated: '最后更新：2026 年 12 月',
+  lede: 'WallFlow 是开源软件，按 MIT 许可发布，源代码托管在 GitHub 与 Gitee。应用免费开放全部功能：无需激活，没有广告，也不需要注册账号。',
+  sections: [
+    {
+      h: '开源许可',
+      p: [
+        'WallFlow 的源代码及相关文件以 MIT 许可发布，版权归 WallFlow 开发者所有（Copyright (c) 2026 WallFlow）。仓库根目录的 LICENSE 文件包含完整许可文本，并适用于整个仓库，包括 wallfull/ 目录下的 React Native 应用。',
+        '应用免费提供并使用全部功能：没有激活门槛，没有广告，也没有账号或登录系统。',
+      ],
+    },
+    {
+      h: '源代码仓库',
+      p: [
+        'GitHub：https://github.com/reaiwaris/wallflow',
+        'Gitee：https://gitee.com/warisablimit/wallflow',
+        '两个仓库包含完整源代码、问题反馈入口和发布记录。上面的地址可以直接长按选择并复制。',
+      ],
+    },
+    {
+      h: 'APK 下载与问题反馈',
+      p: [
+        '正式 APK 发布在 GitHub Releases（https://github.com/reaiwaris/wallflow/releases）；Gitee 仓库提供镜像源码和发布信息。',
+        '欢迎通过仓库的 Issues 提交问题或建议，也可以发送邮件至 waris.ablimit@qq.com 与我们联系。',
+      ],
+    },
+    {
+      h: '第三方组件与默认壁纸',
+      p: [
+        'WallFlow 使用 React Native（MIT 许可）与 AndroidX（Apache 2.0 许可）等开源组件构建，并使用了 AsyncStorage、React Navigation、react-native-svg 等库；它们各自遵循自己的许可。',
+        '界面图标使用 MingCute Icon（MIT 许可）。应用内置的默认示例壁纸来自 Pexels，按 Pexels License 使用；Pexels 与 WallFlow 没有关联。',
+        '这些第三方组件的版权和许可归各自作者所有。应用不收集个人数据，也不包含广告或追踪 SDK。',
+      ],
+    },
+  ],
+};
+
+export const LEGAL: Record<LegalDocId, LegalDoc> = {
+  manual,
+  privacy,
+  terms,
+  opensource,
+};
 
 /* ---------------------------------------------------------------- English */
 
@@ -616,9 +659,48 @@ const termsEn: LegalDoc = {
   ],
 };
 
+const opensourceEn: LegalDoc = {
+  title: 'Open Source',
+  updated: 'Last updated: December 2026',
+  lede: 'WallFlow is open source under the MIT License, with its source code hosted on GitHub and Gitee. The app is free with every feature available: there is no activation, no advertising and no account.',
+  sections: [
+    {
+      h: 'Open-source license',
+      p: [
+        'WallFlow and its source files are released under the MIT License, copyright (c) 2026 WallFlow. The LICENSE file at the repository root contains the full license text and covers the whole repository, including the wallfull/ React Native app.',
+        'The app is free and all features are available without activation. It has no ads and no account or login system.',
+      ],
+    },
+    {
+      h: 'Source code repositories',
+      p: [
+        'GitHub: https://github.com/reaiwaris/wallflow',
+        'Gitee: https://gitee.com/warisablimit/wallflow',
+        'Both repositories contain the full source code, an issue tracker and release notes. You can long-press the addresses above to select and copy them.',
+      ],
+    },
+    {
+      h: 'APK downloads and feedback',
+      p: [
+        'Official APK builds are published under GitHub Releases (https://github.com/reaiwaris/wallflow/releases); the Gitee repository carries the mirror source and release information.',
+        'Please report issues or suggestions through the repository Issues, or email waris.ablimit@qq.com.',
+      ],
+    },
+    {
+      h: 'Third-party components and default wallpapers',
+      p: [
+        'WallFlow is built with React Native (MIT) and AndroidX (Apache 2.0), plus libraries such as AsyncStorage, React Navigation and react-native-svg, each used under its own license.',
+        'Icons use MingCute Icon (MIT). The bundled default wallpapers come from Pexels and are used under the Pexels License; Pexels is not affiliated with WallFlow.',
+        'These third-party components remain the property of their respective authors. The app collects no personal data and includes no advertising or tracking SDK.',
+      ],
+    },
+  ],
+};
+
 /** English fallback used by the Legal screen when the app language is English. */
 export const LEGAL_EN: Record<LegalDocId, LegalDoc> = {
   manual: manualEn,
   privacy: privacyEn,
   terms: termsEn,
+  opensource: opensourceEn,
 };

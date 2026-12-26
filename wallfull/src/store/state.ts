@@ -1,12 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
-import {
-  FREE_PHOTO_LIMIT,
-  FREE_RULE_LIMIT,
-  licenceFromSettings,
-  type LimitReason,
-} from '../services/licence';
 import { demoPoolItems, demoPools, demoRules, seedWallpapers } from './seed';
 
 /**
@@ -24,11 +18,9 @@ import { demoPoolItems, demoPools, demoRules, seedWallpapers } from './seed';
  * Bump together with any change to the persisted shape (see `migrate`).
  *
  * v3 added `ruleFires` (the per-rule last-fire bookkeeping behind the trigger
- * dedupe). v4 added `settings.licence` (the offline activation record) and made
- * it the source of truth for `settings.licenseTier`, which is now only a
- * backwards-compatible mirror: `migrate` clears a stored `pro` tier that has no
- * matching `licence`, so the placeholder activation of earlier builds cannot
- * survive as a real licence. v5 widened `settings.language` from 'zh' | 'en' to
+ * dedupe). v4 added the offline activation record (`settings.licence`) and
+ * `settings.licenseTier`; both are now only retained for the persisted shape
+ * and older backups, because every feature is free and nothing reads them. v5 widened `settings.language` from 'zh' | 'en' to
  * 'system' | 'zh' | 'en' (default 'system') and normalises any value written by
  * an earlier build. v6 drops leftover `unlock` rules: the seeded unlock rule is
  * gone and older installs must not keep showing it, so `migrate` filters those
@@ -68,12 +60,9 @@ export type Wallpaper = {
 };
 
 /**
- * What `addWallpapers` reports. A refused batch adds nothing at all and says
- * which free-tier ceiling it would have crossed.
+ * What `addWallpapers` reports. Every batch is appended; there is no ceiling.
  */
-export type AddWallpapersResult =
-  | { ok: true; added: number; reason?: undefined }
-  | { ok: false; reason: LimitReason };
+export type AddWallpapersResult = { ok: true; added: number };
 
 export type Pool = { id: string; name: string; kind: 'favorites' | 'user' };
 
@@ -115,14 +104,10 @@ export type Rule = {
 export type RuleDraft = Omit<Rule, 'id'> & { id?: string };
 
 /**
- * What `addRule` reports. The success arm keeps the whole Rule (plus `ok`) so
- * existing callers that read `result.id` keep working; the refused arm adds
- * nothing and carries the reason plus an empty id for the same call sites.
- * `RuleEditorSheet` still has to show the limit sheet itself (see NOTES).
+ * What `addRule` reports. The whole saved Rule (plus `ok`) is returned so
+ * existing callers that read `result.id` keep working.
  */
-export type AddRuleResult =
-  | (Rule & { ok: true; reason?: undefined })
-  | { ok: false; reason: LimitReason; id: '' };
+export type AddRuleResult = Rule & { ok: true };
 
 /**
  * Fire bookkeeping for one rule, persisted so a restart (or a double tick)
@@ -139,10 +124,8 @@ export type RuleFireState = {
 };
 
 /**
- * The stored Pro activation, produced only by `activate()` in
- * src/services/licence.ts after the offline checksum passes. Keeping the code
- * and the moment of activation is what lets 许可证 show them again on the next
- * launch without a network call.
+ * The stored activation record, kept only for the persisted shape and older
+ * backups. The app no longer reads it now that every feature is free.
  */
 export type Licence = {
   tier: 'pro';
@@ -171,23 +154,21 @@ export type Settings = {
   syncUrl: string;
   lastSyncAt: number | null;
   /**
-   * The one licence record: `null` means 未激活. `readLicence()` in
-   * src/services/licence.ts is the supported reader — it re-checks the stored
-   * code before reporting Pro.
+   * Legacy activation record: retained in the persisted shape so backups and
+   * older payloads round-trip, but no longer read now that every feature is
+   * available without activation.
    */
   licence: Licence | null;
   /**
-   * Legacy free / pro flag, kept in step by src/services/licence.ts for older
-   * backups and payloads. `licence` is the source of truth; do not gate a
-   * feature on this field.
+   * Legacy free / pro flag, retained only for older backups and payloads.
+   * Never used to gate a feature.
    */
   licenseTier: 'free' | 'pro';
 };
 
 /**
- * Defaults mirror `state.settings` in src/state.js, plus `licence`: the offline
- * activation record does not exist in the WebView build, whose placeholder only
- * flipped `licenseTier`.
+ * Defaults mirror `state.settings` in src/state.js, plus the legacy activation
+ * record retained for older backups.
  */
 export const DEFAULT_SETTINGS: Settings = {
   language: 'system',
@@ -227,8 +208,7 @@ type Actions = {
   /**
    * Append imported wallpapers to the library. An album id also appends one
    * poolItem per photo; without one this is the global import (wallpapers
-   * only). The free-tier photo ceiling is checked here and a refused batch
-   * changes nothing.
+   * only).
    */
   addWallpapers: (items: Wallpaper[], poolId?: string) => AddWallpapersResult;
   removeWallpaper: (id: string) => void;
@@ -281,7 +261,7 @@ type Actions = {
   /** Removes the album and its poolItems; the favourites album is protected. */
   deletePool: (id: string) => boolean;
 
-  /** Rule CRUD. `addRule` refuses past the free-tier ceiling with a reason. */
+  /** Rule CRUD. */
   addRule: (rule: RuleDraft) => AddRuleResult;
   updateRule: (id: string, patch: Partial<Omit<Rule, 'id'>>) => boolean;
   deleteRule: (id: string) => boolean;
@@ -302,15 +282,6 @@ let idSequence = 0;
 /** Accept only the three values the language radio can write; else follow system. */
 function normalizeLanguagePreference(value: unknown): LanguagePreference {
   return value === 'zh' || value === 'en' || value === 'system' ? value : 'system';
-}
-
-/**
- * Whether the free-tier ceilings still apply. The licence record is re-read
- * through `licenceFromSettings` on every add, so a corrupted / hand-edited
- * activation can never lift the limits, and deactivating restores them.
- */
-function isFreeTier(settings: Settings): boolean {
-  return licenceFromSettings(settings) === null;
 }
 
 /** `uid(prefix)` equivalent from src/utils.js. */
@@ -369,16 +340,6 @@ export const useStore = create<State & Actions>()(
       ruleFires: {},
 
       addWallpapers: (items, poolId) => {
-        const state = get();
-        // A batch is all-or-nothing: the free tier must never end up holding
-        // more than FREE_PHOTO_LIMIT photos, so the whole import is refused.
-        if (
-          items.length > 0 &&
-          isFreeTier(state.settings) &&
-          state.wallpapers.length + items.length > FREE_PHOTO_LIMIT
-        ) {
-          return { ok: false, reason: 'photoLimit' };
-        }
         set((current) => ({
           wallpapers: [...current.wallpapers, ...items],
           poolItems: poolId
@@ -592,11 +553,6 @@ export const useStore = create<State & Actions>()(
 
       addRule: (draft) => {
         const state = get();
-        // Every rule counts against the free ceiling (the two seeded demo rules
-        // included); only a valid activation lifts it.
-        if (isFreeTier(state.settings) && state.rules.length >= FREE_RULE_LIMIT) {
-          return { ok: false, reason: 'ruleLimit', id: '' };
-        }
         const id =
           draft.id && !state.rules.some((rule) => rule.id === draft.id)
             ? draft.id
@@ -668,21 +624,15 @@ export const useStore = create<State & Actions>()(
       version: STORAGE_VERSION,
       // Upgrades payloads written before `settings` / `cursors` / `ruleFires`
       // existed instead of throwing them away, so imported wallpapers and the
-      // fire history survive the shape change. v4 also normalises the licence:
-      // `licence` is the source of truth, so a `pro` tier with no activation
-      // record (the placeholder activation of the earlier build) drops to free
-      // instead of unlocking Pro without a code. v6 removes persisted `unlock`
-      // rules, which the seed no longer ships.
+      // fire history survive the shape change. v6 removes persisted `unlock`
+      // rules, which the seed no longer ships. The legacy `licence` /
+      // `licenseTier` fields are preserved as stored, but no longer read.
       migrate: (persistedState, _version) => {
         const previous = (persistedState ?? {}) as Partial<State>;
         const settings: Settings = {
           ...DEFAULT_SETTINGS,
           ...(previous.settings ?? {}),
         };
-        const licence =
-          settings.licence && settings.licence.tier === 'pro'
-            ? settings.licence
-            : null;
         return {
           ...previous,
           rules: Array.isArray(previous.rules)
@@ -691,8 +641,6 @@ export const useStore = create<State & Actions>()(
           settings: {
             ...settings,
             language: normalizeLanguagePreference(settings.language),
-            licence,
-            licenseTier: licence ? 'pro' : 'free',
           },
           cursors: previous.cursors ?? {},
           ruleFires: previous.ruleFires ?? {},

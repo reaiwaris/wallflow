@@ -1,5 +1,6 @@
 /**
- * LegalScreen — long-form document page (user guide / privacy / disclaimer).
+ * LegalScreen — long-form document page (user guide / privacy / disclaimer /
+ * open source).
  * Ported from src/views/legal.js + .legal rules in styles/screens.css:
  * a back top bar (52 high) above a scrolling strip of sections
  * (gutter 17, section gap 9, block gap 24, bottom padding 36).
@@ -16,7 +17,7 @@ import { colors, space } from '../theme';
 
 export type LegalRouteParams = { id: LegalDocId };
 
-const KNOWN_IDS: LegalDocId[] = ['manual', 'privacy', 'terms'];
+const KNOWN_IDS: LegalDocId[] = ['manual', 'privacy', 'terms', 'opensource'];
 
 export default function LegalScreen() {
   const insets = useSafeAreaInsets();
@@ -67,7 +68,11 @@ export default function LegalScreen() {
               {section.h}
             </Text>
             {section.p.map((paragraph, index) => (
-              <Text key={`${section.h}-${index}`} style={styles.paragraph}>
+              <Text
+                key={`${section.h}-${index}`}
+                style={styles.paragraph}
+                selectable
+              >
                 {paragraph}
               </Text>
             ))}

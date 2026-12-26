@@ -73,7 +73,7 @@ WebDAV 同步，同步到**你自己**的服务器。
   `.zip`；也从 `.zip` 或 `.json` 恢复。
 - **WebDAV 同步**：可从任意 WebDAV 服务上传与下载。
 - **中英双语**：完整中英文界面，默认跟随系统语言，切换即时生效。
-- **许可证**：离线 `WF-XXXX-XXXX-XXXX` 激活码，陀螺仪与实况壁纸为 Pro 功能。
+- **开源免费**：采用 MIT 许可，全部功能免费开放，无需激活，没有广告，也不需要账号。
 
 ## 截图
 
@@ -154,11 +154,15 @@ release 包内置 127 张默认壁纸（缩放到 720px），这也是 APK 有 8
 
 ## 许可
 
-专有软件，保留所有权利。演示包内置的壁纸仅用于本地测试，请勿再分发。
+WallFlow 以 [MIT 许可](LICENSE) 开源。仓库根目录的许可证适用于整个仓库，包括
+`wallfull/` 下的 React Native 应用。
+
+应用完全免费，全部功能均可使用：无需激活，没有广告，也不需要账号。第三方组件和
+内置的 Pexels 默认壁纸仍遵循各自的许可，详见应用内的「开源说明」。
 
 ## 相关链接
 
 - [English README](README.md)
 - [官网](https://reaiwaris.github.io/wallflow/)
 - [Releases](https://github.com/reaiwaris/wallflow/releases)
-- [Gitee 镜像](https://gitee.com/reaiwaris/wallflow)
+- [Gitee 镜像](https://gitee.com/warisablimit/wallflow)
